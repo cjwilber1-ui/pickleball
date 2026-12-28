@@ -90,7 +90,8 @@ function App(){
  }
  async function removeBooking(b){
   const own=localStorage.getItem(tokenKey(b.id));
-  const savedOrganiser=localStorage.getItem(`court-organiser-${active.id}`)||organiserToken;\n  const isOrganiser=!!savedOrganiser;
+  const savedOrganiser = localStorage.getItem(`court-organiser-${active.id}`) || organiserToken;
+const isOrganiser = !!savedOrganiser;
   if(!own&&!isOrganiser){toast('Only the person who booked this place or the event organiser can remove it.');return;}
   const reason=isOrganiser&&!own?'Removed by event organiser':'Self-cancelled';
   if(supabase){
