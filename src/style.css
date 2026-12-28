@@ -1278,3 +1278,52 @@ code {
 .capacity-note.book-courts svg {
     stroke: #1a593f;
 }
+
+
+/* Events grouped by date */
+
+.event-date-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.event-date-group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.event-date-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font: 800 20px Manrope, sans-serif;
+  letter-spacing: -0.5px;
+  color: #19372b;
+  margin: 0;
+}
+
+.event-date-heading svg {
+  color: #1c5a40;
+  flex-shrink: 0;
+}
+
+.event-date-group .event-card h3 {
+  margin-top: 0;
+}
+
+@media (max-width: 760px) {
+  .event-date-groups {
+    gap: 24px;
+  }
+
+  .event-date-heading {
+    font-size: 18px;
+  }
+
+  .event-date-group {
+    gap: 10px;
+  }
+}
+
