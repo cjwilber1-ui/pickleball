@@ -987,7 +987,7 @@ function App() {
                 </div>
               ) : (
                 <>
-                  <h2>Save your spot.</h2>
+                  <h2>Book your spot</h2>
 
                   <form onSubmit={addBooking}>
                     <label>
