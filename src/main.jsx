@@ -207,7 +207,7 @@ function calendarFile(details) {
     'DTSTART:' + start, 'DTEND:' + end,
     'SUMMARY:' + calendarEscape(details.title),
     'LOCATION:' + calendarEscape(details.location),
-    'DESCRIPTION:' + calendarEscape('View your Court Club session: ' + details.url),
+    'DESCRIPTION:' + calendarEscape('View your session: ' + details.url),
     'URL:' + details.url, 'END:VEVENT', 'END:VCALENDAR'
   ];
   // Fold content lines at 75 UTF-8 bytes, as required by iCalendar.
