@@ -1219,76 +1219,106 @@ function App() {
                 <span>Be the first to organise a game.</span>
               </div>
             ) : (
-              <div className="event-grid">
-                {visible.map(e => {
-                  const c = counts(e);
-                  const firstFull = c.first >= c.cap;
-                  const secondFull = c.second >= c.cap;
-                  const isFull = firstFull && secondFull;
 
-                  return (
-                    <article
-                      className={`event-card ${isFull ? 'event-card-full' : ''}`}
-                      key={e.id}
-                      onClick={() => openEvent(e.id)}
-                    >
-                      <div className="card-date">
-                        <CalendarDays size={15}/>
-                        {fmtShort(e.event_date)}
-                      </div>
+<div className="event-date-groups">
+  {Object.entries(
+    visible.reduce((groups, event) => {
+      if (!groups[event.event_date]) {
+        groups[event.event_date] = [];
+      }
 
-                      <h3>
-                        {e.start_time.slice(0, 5)} – {e.end_time.slice(0, 5)}
-                      </h3>
+      groups[event.event_date].push(event);
 
-                      <div className="card-location">
-                        <MapPin size={15}/>{e.location}
-                      </div>
+      return groups;
+    }, {})
+  )
+    .sort(([dateA], [dateB]) => dateA.localeCompare(dateB))
+    .map(([date, dayEvents]) => (
+      <section className="event-date-group" key={date}>
 
-                      <div className="card-bottom">
-                        <span>
-                          <Users size={15}/>{e.courts} courts
-                        </span>
+        <h3 className="event-date-heading">
+          <CalendarDays size={20}/>
+          {fmtDate(date)}
+        </h3>
 
-                        <strong className={isFull ? 'full' : ''}>
-                          {isFull
-                            ? 'Full'
-                            : `${c.available} spaces available`}
-                        </strong>
-                      </div>
+        <div className="event-grid">
+          {[...dayEvents]
+            .sort((a, b) =>
+              a.start_time.localeCompare(b.start_time)
+            )
+            .map(e => {
+              const c = counts(e);
+              const firstFull = c.first >= c.cap;
+              const secondFull = c.second >= c.cap;
+              const isFull = firstFull && secondFull;
 
-                      <div className="dual-meter">
-                        <div className="dual-meter-track">
-                          <i
-                            className={firstFull ? 'meter-full' : ''}
-                            style={{
-                              width: `${Math.min(100, c.first / c.cap * 100)}%`
-                            }}
-                          />
-                        </div>
+              return (
+                <article
+                  className={`event-card ${isFull ? 'event-card-full' : ''}`}
+                  key={e.id}
+                  onClick={() => openEvent(e.id)}
+                >
+                  <h3>
+                    {e.start_time.slice(0, 5)} – {e.end_time.slice(0, 5)}
+                  </h3>
 
-                        <div className="dual-meter-track">
-                          <i
-                            className={secondFull ? 'meter-full' : ''}
-                            style={{
-                              width: `${Math.min(100, c.second / c.cap * 100)}%`
-                            }}
-                          />
-                        </div>
-                      </div>
+                  <div className="card-location">
+                    <MapPin size={15}/>
+                    {e.location}
+                  </div>
 
-                      <div className="meter-labels">
-                        <span className={firstFull ? 'capacity-label-full' : ''}>
-                          1st half: {Math.max(0, c.cap - c.first)} free
-                        </span>
-                        <span className={secondFull ? 'capacity-label-full' : ''}>
-                          2nd half: {Math.max(0, c.cap - c.second)} free
-                        </span>
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
+                  <div className="card-bottom">
+                    <span>
+                      <Users size={15}/>
+                      {e.courts} courts
+                    </span>
+
+                    <strong className={isFull ? 'full' : ''}>
+                      {isFull
+                        ? 'Full'
+                        : firstFull || secondFull
+                          ? 'Half session available'
+                          : `${c.available} spaces available`}
+                    </strong>
+                  </div>
+
+                  <div className="dual-meter">
+                    <div className="dual-meter-track">
+                      <i
+                        className={firstFull ? 'meter-full' : ''}
+                        style={{
+                          width: `${Math.min(100, c.first / c.cap * 100)}%`
+                        }}
+                      />
+                    </div>
+
+                    <div className="dual-meter-track">
+                      <i
+                        className={secondFull ? 'meter-full' : ''}
+                        style={{
+                          width: `${Math.min(100, c.second / c.cap * 100)}%`
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="meter-labels">
+                    <span className={firstFull ? 'capacity-label-full' : ''}>
+                      1st half: {Math.max(0, c.cap - c.first)} free
+                    </span>
+
+                    <span className={secondFull ? 'capacity-label-full' : ''}>
+                      2nd half: {Math.max(0, c.cap - c.second)} free
+                    </span>
+                  </div>
+                </article>
+              );
+            })}
+        </div>
+      </section>
+    ))}
+</div>
+
             )}
           </section>
         )}
