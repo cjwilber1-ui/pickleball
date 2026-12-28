@@ -1,4 +1,3 @@
-
 import React, { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createClient } from '@supabase/supabase-js';
@@ -146,6 +145,55 @@ function App() {
   const [audit, setAudit] = useState([]);
 
   const active = events.find(e => e.id === selected);
+  const activeCapacity = active ? counts(active) : null;
+
+  const supportsHalfSessions =
+    active && duration(active) >= 120;
+
+  const firstHalfFull =
+    !!activeCapacity && activeCapacity.first >= activeCapacity.cap;
+
+  const secondHalfFull =
+    !!activeCapacity && activeCapacity.second >= activeCapacity.cap;
+
+  const eventIsFull =
+    !!active && firstHalfFull && secondHalfFull;
+
+  // If capacity changes while someone is viewing an event,
+  // move their selection away from a booking option that has filled up.
+  useEffect(() => {
+    if (!active || !activeCapacity) return;
+
+    setJoin(old => {
+      if (old.slot === 'full' && (firstHalfFull || secondHalfFull)) {
+        if (!firstHalfFull && supportsHalfSessions) {
+          return { ...old, slot: 'first' };
+        }
+
+        if (!secondHalfFull && supportsHalfSessions) {
+          return { ...old, slot: 'second' };
+        }
+      }
+
+      if (old.slot === 'first' && firstHalfFull && supportsHalfSessions) {
+        return { ...old, slot: 'second' };
+      }
+
+      if (old.slot === 'second' && secondHalfFull && supportsHalfSessions) {
+        return { ...old, slot: 'first' };
+      }
+
+      return old;
+    });
+  }, [
+    active?.id,
+    activeCapacity?.first,
+    activeCapacity?.second,
+    activeCapacity?.cap,
+    firstHalfFull,
+    secondHalfFull,
+    supportsHalfSessions
+  ]);
 
   useEffect(() => {
     if (!supabase) {
@@ -201,7 +249,6 @@ function App() {
     }
   }
 
-  // Restore and verify the saved organiser token when an event is opened.
   useEffect(() => {
     if (!active) {
       setOrganiserMode(false);
@@ -488,6 +535,11 @@ function App() {
 
     if (!active || !join.name.trim()) return;
 
+    if (eventIsFull) {
+      toast('Sorry, this event is full.');
+      return;
+    }
+
     if (join.slot !== 'full' && duration(active) < 120) {
       toast('Half-session bookings need an event of at least 2 hours.');
       return;
@@ -564,9 +616,9 @@ function App() {
     const confirmed = window.confirm(
       `Are you sure you want to remove ${b.player_name} from this session?`
     );
-  
+
     if (!confirmed) return;
-  
+
     if (supabase) {
       const { error } = await supabase.rpc('remove_booking', {
         p_booking_id: b.id,
@@ -574,7 +626,7 @@ function App() {
         p_organiser_token: null,
         p_reason: 'Public removal'
       });
-  
+
       if (error) {
         toast(error.message);
         return;
@@ -590,7 +642,7 @@ function App() {
             : e
         )
       );
-  
+
       setAudit(old => [
         {
           person: b.player_name,
@@ -601,15 +653,14 @@ function App() {
         ...old
       ]);
     }
-  
+
     localStorage.removeItem(tokenKey(b.id));
-  
+
     toast(`${b.player_name} removed.`);
-  
+
     if (supabase) await loadEvents();
   }
 
-  // Cancel the entire event, retaining its database history.
   async function cancelEvent() {
     if (!active || !organiserMode || cancelling) return;
 
@@ -654,8 +705,6 @@ function App() {
         }
       }
 
-      // Remove from the local public sessions list.
-      // The Supabase event and bookings themselves are retained.
       setEvents(old => old.filter(e => e.id !== eventId));
 
       localStorage.removeItem(organiserKey(eventId));
@@ -726,21 +775,8 @@ function App() {
     toast('Organiser mode disabled.');
   }
 
-  function requestRemoveBooking(b) {
-    const confirmed = window.confirm(
-      `Are you sure you want to remove ${b.player_name} from this session?`
-    );
-
-    if (confirmed) {
-      removeBooking(b);
-    }
-  }
-
-  const full = active && duration(active) >= 120;
-
   return (
     <div className="app-shell">
-
       <main>
         {active ? (
           <section className="event-view">
@@ -781,36 +817,42 @@ function App() {
               <span><MapPin/>{active.location}</span>
               <span>
                 <Users/>
-                {active.courts} courts · {counts(active).cap} capacity
+                {active.courts} courts · {activeCapacity.cap} capacity
               </span>
             </div>
 
             <div className="capacity-grid">
-              <div className="capacity-card">
+              <div className={`capacity-card ${firstHalfFull ? 'capacity-full' : ''}`}>
                 <span>First half</span>
                 <strong>
-                  {counts(active).cap - counts(active).first}
-                  <small> spaces left</small>
+                  {Math.max(0, activeCapacity.cap - activeCapacity.first)}
+                  <small>
+                    {firstHalfFull ? ' fully booked' : ' spaces left'}
+                  </small>
                 </strong>
                 <div className="meter">
                   <i
+                    className={firstHalfFull ? 'meter-full' : ''}
                     style={{
-                      width: `${counts(active).first / counts(active).cap * 100}%`
+                      width: `${Math.min(100, activeCapacity.first / activeCapacity.cap * 100)}%`
                     }}
                   />
                 </div>
               </div>
 
-              <div className="capacity-card">
+              <div className={`capacity-card ${secondHalfFull ? 'capacity-full' : ''}`}>
                 <span>Second half</span>
                 <strong>
-                  {counts(active).cap - counts(active).second}
-                  <small> spaces left</small>
+                  {Math.max(0, activeCapacity.cap - activeCapacity.second)}
+                  <small>
+                    {secondHalfFull ? ' fully booked' : ' spaces left'}
+                  </small>
                 </strong>
                 <div className="meter">
                   <i
+                    className={secondHalfFull ? 'meter-full' : ''}
                     style={{
-                      width: `${counts(active).second / counts(active).cap * 100}%`
+                      width: `${Math.min(100, activeCapacity.second / activeCapacity.cap * 100)}%`
                     }}
                   />
                 </div>
@@ -818,67 +860,105 @@ function App() {
             </div>
 
             <section className="panel join-panel">
-              <h2>Save your spot.</h2>
-
-              <form onSubmit={addBooking}>
-                <label>
-                  Your name
-                  <input
-                    value={join.name}
-                    onChange={e =>
-                      setJoin({ ...join, name: e.target.value })
-                    }
-                    maxLength="50"
-                    placeholder="Enter your name"
-                    required
-                  />
-                </label>
-
-                <label>How long are you playing?</label>
-
-                <div className="slot-options">
-                  <button
-                    type="button"
-                    className={join.slot === 'full' ? 'slot selected' : 'slot'}
-                    onClick={() => setJoin({ ...join, slot: 'full' })}
-                  >
-                    <strong>Full session</strong>
-                    <span>
-                      {active.start_time.slice(0, 5)} – {active.end_time.slice(0, 5)}
-                    </span>
-                  </button>
-
-                  {full && (
-                    <>
-                      <button
-                        type="button"
-                        className={join.slot === 'first' ? 'slot selected' : 'slot'}
-                        onClick={() => setJoin({ ...join, slot: 'first' })}
-                      >
-                        <strong>First half</strong>
-                        <span>
-                          {active.start_time.slice(0, 5)} – {addHour(active.start_time)}
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        className={join.slot === 'second' ? 'slot selected' : 'slot'}
-                        onClick={() => setJoin({ ...join, slot: 'second' })}
-                      >
-                        <strong>Second half</strong>
-                        <span>
-                          {addHour(active.start_time)} – {active.end_time.slice(0, 5)}
-                        </span>
-                      </button>
-                    </>
-                  )}
+              {eventIsFull ? (
+                <div className="event-full-message">
+                  <div className="event-full-icon">
+                    <Users size={23}/>
+                  </div>
+                  <div>
+                    <h2>Sorry, this event is full.</h2>
+                    <p>
+                      All available spaces have been booked. Keep an eye out
+                      for other upcoming sessions.
+                    </p>
+                  </div>
                 </div>
+              ) : (
+                <>
+                  <h2>Save your spot.</h2>
 
-                <button className="primary-button" type="submit">
-                  <Plus size={18}/> Add me to the list
-                </button>
-              </form>
+                  <form onSubmit={addBooking}>
+                    <label>
+                      Your name
+                      <input
+                        value={join.name}
+                        onChange={e =>
+                          setJoin({ ...join, name: e.target.value })
+                        }
+                        maxLength="50"
+                        placeholder="Enter your name"
+                        required
+                      />
+                    </label>
+
+                    <label>How long are you playing?</label>
+
+                    <div className="slot-options">
+                      <button
+                        type="button"
+                        disabled={firstHalfFull || secondHalfFull}
+                        className={[
+                          'slot',
+                          join.slot === 'full' ? 'selected' : '',
+                          firstHalfFull || secondHalfFull ? 'slot-full' : ''
+                        ].filter(Boolean).join(' ')}
+                        onClick={() => setJoin({ ...join, slot: 'full' })}
+                      >
+                        <strong>Full session</strong>
+                        <span>
+                          {firstHalfFull || secondHalfFull
+                            ? 'Unavailable'
+                            : `${active.start_time.slice(0, 5)} – ${active.end_time.slice(0, 5)}`}
+                        </span>
+                      </button>
+
+                      {supportsHalfSessions && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={firstHalfFull}
+                            className={[
+                              'slot',
+                              join.slot === 'first' ? 'selected' : '',
+                              firstHalfFull ? 'slot-full' : ''
+                            ].filter(Boolean).join(' ')}
+                            onClick={() => setJoin({ ...join, slot: 'first' })}
+                          >
+                            <strong>First half</strong>
+                            <span>
+                              {firstHalfFull
+                                ? 'Fully booked'
+                                : `${active.start_time.slice(0, 5)} – ${addHour(active.start_time)}`}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={secondHalfFull}
+                            className={[
+                              'slot',
+                              join.slot === 'second' ? 'selected' : '',
+                              secondHalfFull ? 'slot-full' : ''
+                            ].filter(Boolean).join(' ')}
+                            onClick={() => setJoin({ ...join, slot: 'second' })}
+                          >
+                            <strong>Second half</strong>
+                            <span>
+                              {secondHalfFull
+                                ? 'Fully booked'
+                                : `${addHour(active.start_time)} – ${active.end_time.slice(0, 5)}`}
+                            </span>
+                          </button>
+                        </>
+                      )}
+                    </div>
+
+                    <button className="primary-button" type="submit">
+                      <Plus size={18}/> Add me to the list
+                    </button>
+                  </form>
+                </>
+              )}
             </section>
 
             <section className="panel">
@@ -898,7 +978,7 @@ function App() {
                     <ShieldCheck size={20}/>
                     <div>
                       <strong>Organiser mode enabled</strong>
-                      <span>You can manage this session and remove any booking.</span>
+                      <span>You have permission to cancel this entire event.</span>
                     </div>
                   </div>
 
@@ -939,40 +1019,35 @@ function App() {
                 </div>
               ) : (
                 <div className="player-list">
-                  {active.bookings.map(b => {
-
-                    return (
-                      <div className="player-row" key={b.id}>
-                        <div className="avatar">
-                          {b.player_name.trim().slice(0, 1).toUpperCase()}
-                        </div>
-
-                        <div className="player-info">
-                          <strong>{b.player_name}</strong>
-                          <span>
-                            {b.slot === 'full'
-                              ? 'Entire session'
-                              : b.slot === 'first'
-                                ? 'First half'
-                                : 'Second half'}
-                          </span>
-                        </div>
-
-    
-                            <button
-  type="button"
-  className="remove-button organiser-remove-button"
-  onClick={() => removeBooking(b)}
-  title="Remove this player"
-  aria-label={`Remove ${b.player_name}`}
->
-  <X size={15}/>
-  <span>Remove</span>
-</button>
-                        
+                  {active.bookings.map(b => (
+                    <div className="player-row" key={b.id}>
+                      <div className="avatar">
+                        {b.player_name.trim().slice(0, 1).toUpperCase()}
                       </div>
-                    );
-                  })}
+
+                      <div className="player-info">
+                        <strong>{b.player_name}</strong>
+                        <span>
+                          {b.slot === 'full'
+                            ? 'Entire session'
+                            : b.slot === 'first'
+                              ? 'First half'
+                              : 'Second half'}
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        className="remove-button organiser-remove-button"
+                        onClick={() => removeBooking(b)}
+                        title="Remove this player"
+                        aria-label={`Remove ${b.player_name}`}
+                      >
+                        <X size={15}/>
+                        <span>Remove</span>
+                      </button>
+                    </div>
+                  ))}
                 </div>
               )}
             </section>
@@ -1006,7 +1081,6 @@ function App() {
           </section>
         ) : (
           <section className="events-section">
-
             <div className="section-head">
               <div>
                 <h2>Available sessions</h2>
@@ -1025,10 +1099,13 @@ function App() {
               <div className="event-grid">
                 {visible.map(e => {
                   const c = counts(e);
+                  const firstFull = c.first >= c.cap;
+                  const secondFull = c.second >= c.cap;
+                  const isFull = firstFull && secondFull;
 
                   return (
                     <article
-                      className="event-card"
+                      className={`event-card ${isFull ? 'event-card-full' : ''}`}
                       key={e.id}
                       onClick={() => {
                         setSelected(e.id);
@@ -1053,37 +1130,46 @@ function App() {
                           <Users size={15}/>{e.courts} courts
                         </span>
 
-                        <strong className={c.available === 0 ? 'full' : ''}>
-                          {c.available === 0
+                        <strong className={isFull ? 'full' : ''}>
+                          {isFull
                             ? 'Full'
                             : `${c.available} spaces available`}
                         </strong>
                       </div>
 
                       <div className="dual-meter">
-                        <i
-                          style={{
-                            width: `${c.first / c.cap * 100}%`
-                          }}
-                        />
+                        <div className="dual-meter-track">
+                          <i
+                            className={firstFull ? 'meter-full' : ''}
+                            style={{
+                              width: `${Math.min(100, c.first / c.cap * 100)}%`
+                            }}
+                          />
+                        </div>
 
-                        <i
-                          style={{
-                            width: `${c.second / c.cap * 100}%`
-                          }}
-                        />
+                        <div className="dual-meter-track">
+                          <i
+                            className={secondFull ? 'meter-full' : ''}
+                            style={{
+                              width: `${Math.min(100, c.second / c.cap * 100)}%`
+                            }}
+                          />
+                        </div>
                       </div>
 
                       <div className="meter-labels">
-                        <span>1st half: {c.cap - c.first} free</span>
-                        <span>2nd half: {c.cap - c.second} free</span>
+                        <span className={firstFull ? 'capacity-label-full' : ''}>
+                          1st half: {Math.max(0, c.cap - c.first)} free
+                        </span>
+                        <span className={secondFull ? 'capacity-label-full' : ''}>
+                          2nd half: {Math.max(0, c.cap - c.second)} free
+                        </span>
                       </div>
                     </article>
                   );
                 })}
               </div>
             )}
-
           </section>
         )}
       </main>
@@ -1280,7 +1366,7 @@ function App() {
             <div className="token-warning">
               <ShieldCheck size={18}/>
               <span>
-                Anyone with this token can manage the event and remove bookings.
+                Anyone with this token can cancel the entire event.
                 It is stored as a secure hash in the database, so it cannot be
                 retrieved if you lose it.
               </span>
@@ -1307,7 +1393,6 @@ function App() {
           <Check size={16}/>{notice}
         </div>
       )}
-
     </div>
   );
 }
