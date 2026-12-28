@@ -1051,7 +1051,7 @@ code {
 /* Event page: full half capacity cards */
 
 .capacity-card.capacity-full {
-  background: var(--capacity-red-background);
+  background: #fff;
   border-color: var(--capacity-red-border);
 }
 
@@ -1095,13 +1095,10 @@ code {
 /* Full event message */
 
 .event-full-message {
-  display: flex;
-  align-items: center;
-  gap: 15px;
-  padding: 18px;
-  border: 1px solid var(--capacity-red-border);
-  border-radius: 10px;
-  background: var(--capacity-red-background);
+    display: flex;
+    align-items: center;
+    gap: 15px;
+    border-radius: 10px;
 }
 
 .event-full-icon {
@@ -1116,15 +1113,15 @@ code {
 }
 
 .event-full-message h2 {
-  margin: 0 0 5px;
-  color: var(--capacity-red-dark);
-  font-size: 19px;
+    margin: 0 0 5px;
+    color: #222;
+    font-size: 24px;
 }
 
 .event-full-message p {
   margin: 0;
-  color: #805858;
-  font-size: 14px;
+  color: #222;
+  font-size: 16px;
   line-height: 1.5;
 }
 
