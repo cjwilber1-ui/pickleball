@@ -207,7 +207,7 @@ function calendarFile(details) {
     'DTSTART:' + start, 'DTEND:' + end,
     'SUMMARY:' + calendarEscape(details.title),
     'LOCATION:' + calendarEscape(details.location),
-    'DESCRIPTION:' + calendarEscape('View your session: ' + details.url),
+    'DESCRIPTION:' + calendarEscape('View your Court Club session: ' + details.url),
     'URL:' + details.url, 'END:VEVENT', 'END:VCALENDAR'
   ];
   // Fold content lines at 75 UTF-8 bytes, as required by iCalendar.
@@ -325,7 +325,7 @@ function App() {
   });
 
   const [organiserToken, setOrganiserToken] = useState('');
-  const [organiserMode, setOrganiserMode] = useState(false);
+  const [verifiedOrganiserEventId, setVerifiedOrganiserEventId] = useState(null);
   const [audit, setAudit] = useState([]);
 
   // Keep the overview underneath directly opened event links. Do not add
@@ -344,7 +344,7 @@ function App() {
     function handlePopState() {
       setSelected(eventReferenceFromUrl());
       setOrganiserToken('');
-      setOrganiserMode(false);
+      setVerifiedOrganiserEventId(null);
       setModal(false);
       setSheet(null);
       setKeyInput('');
@@ -355,6 +355,7 @@ function App() {
   }, []);
 
   const active = events.find(e => eventMatchesReference(e, selected));
+  const organiserMode = !!active && !!organiserToken && verifiedOrganiserEventId === active.id;
 
   useLayoutEffect(() => {
     const previous = window.history.scrollRestoration;
@@ -481,7 +482,7 @@ function App() {
 
   useEffect(() => {
     if (!active) {
-      setOrganiserMode(false);
+      setVerifiedOrganiserEventId(null);
       setOrganiserToken('');
       return;
     }
@@ -489,7 +490,7 @@ function App() {
     const savedToken = localStorage.getItem(organiserKey(active.id));
 
     if (!savedToken) {
-      setOrganiserMode(false);
+      setVerifiedOrganiserEventId(null);
       setOrganiserToken('');
       return;
     }
@@ -505,7 +506,7 @@ function App() {
         if (disposed) return;
         if (error || !data) {
           localStorage.removeItem(organiserKey(active.id));
-          setOrganiserMode(false);
+          setVerifiedOrganiserEventId(null);
           setOrganiserToken('');
           return;
         }
@@ -513,14 +514,14 @@ function App() {
         const tokens = active.organiser_tokens || [];
 
         if (!tokens.includes(savedToken)) {
-          setOrganiserMode(false);
+          setVerifiedOrganiserEventId(null);
           setOrganiserToken('');
           return;
         }
       }
 
       setOrganiserToken(savedToken);
-      setOrganiserMode(true);
+      setVerifiedOrganiserEventId(active.id);
     }
 
     verifySavedToken();
@@ -596,7 +597,7 @@ function App() {
 
     setSelected(null);
     setOrganiserToken('');
-    setOrganiserMode(false);
+    setVerifiedOrganiserEventId(null);
     window.history.replaceState({ courtClubView: 'overview' }, '', '/');
   }
 
@@ -723,7 +724,7 @@ function App() {
         );
 
         setOrganiserToken(newOrganiserToken);
-        setOrganiserMode(true);
+        setVerifiedOrganiserEventId(eventId);
 
         await loadEvents();
 
@@ -783,7 +784,7 @@ function App() {
         );
 
         setOrganiserToken(newOrganiserToken);
-        setOrganiserMode(true);
+        setVerifiedOrganiserEventId(eventId);
       }
 
       setModal(false);
@@ -934,29 +935,47 @@ function App() {
   }
 
   async function removeBooking(b, event) {
-    if (!event || !eventMatchesReference(event, eventReferenceFromUrl())) {
+    if (!event || active?.id !== event.id ||
+        !eventMatchesReference(event, eventReferenceFromUrl())) {
       throw new Error('This session is no longer open.');
     }
+
+    // A booking token proves access to this specific booking. An organiser
+    // token must belong to the currently verified event, not another event.
+    const ownToken = localStorage.getItem(tokenKey(b.id));
+    const eventToken = organiserMode && verifiedOrganiserEventId === event.id
+      ? organiserToken : null;
+
+    if (!ownToken && !eventToken) {
+      throw new Error('Only this booking holder or the event organiser can remove this player.');
+    }
+
     if (supabase) {
-      const { data, error } = await supabase.rpc('remove_booking', {
+      const { data, error } = await supabase.rpc('remove_booking_authorised', {
         p_booking_id: b.id,
-        p_cancel_token: null,
-        p_organiser_token: null,
-        p_reason: 'Public removal'
+        p_cancel_token: ownToken || null,
+        p_organiser_token: eventToken
       });
       if (error) throw error;
-      if (data === false) {
+      if (data !== true) {
         await loadEvents();
         throw new Error('This player has already been removed.');
       }
     } else {
+      const own = !!ownToken && ownToken === b.cancel_token;
+      const organiser = !!eventToken && (event.organiser_tokens || []).includes(eventToken);
+      if (!own && !organiser) {
+        throw new Error('Only this booking holder or the event organiser can remove this player.');
+      }
       setEvents(old => old.map(e => e.id === event.id
         ? { ...e, bookings: e.bookings.filter(x => x.id !== b.id) } : e));
-      setAudit(old => [{ person: b.player_name, by: 'Public',
-        reason: 'Public removal', at: new Date().toLocaleString() }, ...old]);
+      setAudit(old => [{ person: b.player_name,
+        by: own ? 'Booking holder' : 'Event organiser',
+        reason: own ? 'Self-cancelled' : 'Removed by organiser',
+        at: new Date().toLocaleString() }, ...old]);
     }
     localStorage.removeItem(tokenKey(b.id));
-    toast(`${b.player_name} removed.`);
+    toast(ownToken ? 'Your booking has been cancelled.' : `${b.player_name} removed.`);
     if (supabase) await loadEvents();
   }
 
@@ -983,7 +1002,7 @@ function App() {
       localStorage.removeItem(organiserKey(event.id));
       if (eventMatchesReference(event, eventReferenceFromUrl())) {
         setOrganiserToken('');
-        setOrganiserMode(false);
+        setVerifiedOrganiserEventId(null);
         backToOverview();
       }
       toast('Event cancelled. Its booking history has been retained.');
@@ -1011,7 +1030,7 @@ function App() {
     localStorage.setItem(organiserKey(event.id), t);
     if (eventMatchesReference(event, eventReferenceFromUrl())) {
       setOrganiserToken(t);
-      setOrganiserMode(true);
+      setVerifiedOrganiserEventId(event.id);
       toast('Organiser controls enabled.');
     }
   }
@@ -1022,7 +1041,7 @@ function App() {
     }
 
     setOrganiserToken('');
-    setOrganiserMode(false);
+    setVerifiedOrganiserEventId(null);
 
     toast('Organiser mode disabled.');
   }
@@ -1226,7 +1245,7 @@ function App() {
                     <ShieldCheck size={20}/>
                     <div>
                       <strong>Organiser mode enabled</strong>
-                      <span>You have permission to cancel this entire event.</span>
+                      <span>You can remove players and cancel this entire event.</span>
                     </div>
                   </div>
 
@@ -1284,16 +1303,18 @@ function App() {
                         </span>
                       </div>
 
-                      <button
-                        type="button"
-                        className="remove-button organiser-remove-button"
-                        onClick={() => openSheet({ type: 'remove', event: active, booking: b, own: !!localStorage.getItem(tokenKey(b.id)) })}
-                        title="Remove this player"
-                        aria-label={`Remove ${b.player_name}`}
-                      >
-                        <X size={15}/>
-                        <span>Remove</span>
-                      </button>
+                      {(organiserMode || !!localStorage.getItem(tokenKey(b.id))) && (
+                        <button
+                          type="button"
+                          className="remove-button organiser-remove-button"
+                          onClick={() => openSheet({ type: 'remove', event: active, booking: b, own: !!localStorage.getItem(tokenKey(b.id)) })}
+                          title={localStorage.getItem(tokenKey(b.id)) ? 'Cancel your booking' : 'Remove this player'}
+                          aria-label={localStorage.getItem(tokenKey(b.id)) ? 'Cancel your booking' : `Remove ${b.player_name}`}
+                        >
+                          <X size={15}/>
+                          <span>{localStorage.getItem(tokenKey(b.id)) ? 'Cancel booking' : 'Remove'}</span>
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -1651,7 +1672,7 @@ function App() {
             <div className="token-warning">
               <ShieldCheck size={18}/>
               <span>
-                Anyone with this token can cancel the entire event.
+                Anyone with this token can remove players and cancel the entire event.
                 It is stored as a secure hash in the database, so it cannot be
                 retrieved if you lose it.
               </span>
@@ -1734,7 +1755,7 @@ function App() {
             }}>
               <p className="court-sheet-copy">
                 Enter the private organiser key you received when you created this event.
-                Only a verified organiser can cancel the entire event.
+                Only a verified organiser can remove other players or cancel the entire event.
               </p>
               <label>
                 Organiser key
