@@ -443,13 +443,15 @@ function App() {
     const courtLabel = Number(e.courts) === 1 ? 'court' : 'courts';
 
     const message =
-      `@Everyone I've booked ${e.courts} ${courtLabel} on ${shareDate} at ${e.location} between ${e.start_time.slice(0, 5)} - ${e.end_time.slice(0, 5)}, let me know if you want to join:\n\n${link}`;
+      `I've booked ${e.courts} ${courtLabel} on ${shareDate} at ${e.location} between ${e.start_time.slice(0, 5)} - ${e.end_time.slice(0, 5)}, let me know if you want to join:`;
 
-    // Share the whole invitation as text, including the link exactly once.
+    const clipboardMessage = `${message}\n\n${link}`;
+
+    // Pass the link separately so receiving apps can recognise it as a URL.
     // Call the native share sheet directly from the button click.
     if (typeof navigator.share === 'function') {
       try {
-        await navigator.share({ text: message });
+        await navigator.share({ text: message, url: link });
         return;
       } catch (error) {
         if (error?.name === 'AbortError') return;
@@ -458,11 +460,11 @@ function App() {
 
     // Desktop and unsupported browsers can copy the complete invitation.
     try {
-      await navigator.clipboard.writeText(message);
+      await navigator.clipboard.writeText(clipboardMessage);
       toast('Invitation copied — ready to paste into your group chat.');
     } catch {
       // Also retain a usable fallback if clipboard access is blocked.
-      window.prompt('Copy this invitation to share:', message);
+      window.prompt('Copy this invitation to share:', clipboardMessage);
     }
   }
 
