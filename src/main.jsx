@@ -958,7 +958,7 @@ function App() {
                           </span>
                         </div>
 
-                        {canRemove && (
+    
                             <button
   type="button"
   className="remove-button organiser-remove-button"
@@ -969,7 +969,7 @@ function App() {
   <X size={15}/>
   <span>Remove</span>
 </button>
-                        )}
+                        
                       </div>
                     );
                   })}
