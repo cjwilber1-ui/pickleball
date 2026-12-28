@@ -896,7 +896,6 @@ function App() {
           <div className="modal">
             <div className="modal-head">
               <div>
-                <div className="eyebrow">MAKE IT HAPPEN</div>
                 <h2>Create an event</h2>
               </div>
 
