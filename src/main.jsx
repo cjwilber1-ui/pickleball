@@ -430,12 +430,40 @@ function App() {
     );
   }
 
-  function share(e) {
-    const link =
-      `${location.origin}${location.pathname}?event=${e.id}`;
+  async function share(e) {
+    const link = `${window.location.origin}${window.location.pathname}?event=${encodeURIComponent(e.id)}`;
+    const date = new Date(e.event_date + 'T12:00:00');
+    const day = date.getDate();
+    const suffix = day >= 11 && day <= 13
+      ? 'th'
+      : ({ 1: 'st', 2: 'nd', 3: 'rd' }[day % 10] || 'th');
+    const weekday = date.toLocaleDateString('en-GB', { weekday: 'long' });
+    const month = date.toLocaleDateString('en-GB', { month: 'long' });
+    const shareDate = `${weekday} ${day}${suffix} ${month}`;
+    const courtLabel = Number(e.courts) === 1 ? 'court' : 'courts';
 
-    navigator.clipboard?.writeText(link);
-    toast('Event link copied — ready to share in WhatsApp.');
+    const message =
+      `@Everyone I've booked ${e.courts} ${courtLabel} on ${shareDate} at ${e.location} between ${e.start_time.slice(0, 5)} - ${e.end_time.slice(0, 5)}, let me know if you want to join:\n\n${link}`;
+
+    // Share the whole invitation as text, including the link exactly once.
+    // Call the native share sheet directly from the button click.
+    if (typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ text: message });
+        return;
+      } catch (error) {
+        if (error?.name === 'AbortError') return;
+      }
+    }
+
+    // Desktop and unsupported browsers can copy the complete invitation.
+    try {
+      await navigator.clipboard.writeText(message);
+      toast('Invitation copied — ready to paste into your group chat.');
+    } catch {
+      // Also retain a usable fallback if clipboard access is blocked.
+      window.prompt('Copy this invitation to share:', message);
+    }
   }
 
   function changeLocation(value) {
@@ -887,6 +915,7 @@ function App() {
                 className="icon-button"
                 onClick={() => share(active)}
                 title="Share event"
+                aria-label="Share event"
               >
                 <Share2/>
               </button>
@@ -1136,11 +1165,11 @@ function App() {
                 className="secondary-button"
                 onClick={() => share(active)}
               >
-                <Copy size={16}/> Copy event link to share
+                <Share2 size={16}/> Share event
               </button>
 
               <p>
-                Share this link in your WhatsApp group so everyone can join.
+                Share this event in your WhatsApp group so everyone can join.
               </p>
             </div>
 
