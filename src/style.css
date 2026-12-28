@@ -128,3 +128,74 @@
 }
 
 
+.organiser-cancel-section {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  width: 100%;
+  padding-top: 18px;
+  margin-top: 18px;
+  border-top: 1px solid var(--border, #e5e7eb);
+}
+
+.organiser-cancel-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.organiser-cancel-copy strong {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.organiser-cancel-copy span {
+  font-size: 13px;
+  line-height: 1.5;
+  opacity: 0.7;
+}
+
+.cancel-event-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 10px 14px;
+  border: 1px solid #dc6b6b;
+  border-radius: 8px;
+  background: transparent;
+  color: #c74747;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.2s ease, color 0.2s ease;
+}
+
+.cancel-event-button:hover {
+  background: #c74747;
+  color: white;
+}
+
+.cancel-event-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+@media (max-width: 600px) {
+  .organiser-cancel-section {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .cancel-event-button {
+    width: 100%;
+  }
+}
+
+
+
