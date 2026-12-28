@@ -495,8 +495,6 @@ function App() {
               court<span className="brand-light">club</span>
             </span>
           </button>
-
-          <span className="top-note">Find your game.</span>
         </header>
       )}
 
@@ -718,7 +716,6 @@ function App() {
 
             <div className="section-head">
               <div>
-                <div className="eyebrow">COURT CLUB</div>
                 <h2>Available sessions</h2>
               </div>
             </div>
