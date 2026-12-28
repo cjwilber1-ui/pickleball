@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { createClient } from '@supabase/supabase-js';
 import {
   CalendarDays, Clock3, MapPin, Plus, Users, ArrowLeft,
-  Share2, X, Check, Copy, ShieldCheck
+  Share2, X, Check, Copy, ShieldCheck, LogOut
 } from 'lucide-react';
 import './style.css';
 
@@ -141,6 +141,7 @@ function App() {
   });
 
   const [organiserToken, setOrganiserToken] = useState('');
+  const [organiserMode, setOrganiserMode] = useState(false);
   const [audit, setAudit] = useState([]);
 
   const active = events.find(e => e.id === selected);
@@ -199,6 +200,52 @@ function App() {
     }
   }
 
+  // Restore and verify the saved organiser token when an event is opened.
+  useEffect(() => {
+    if (!active) {
+      setOrganiserMode(false);
+      setOrganiserToken('');
+      return;
+    }
+
+    const savedToken = localStorage.getItem(organiserKey(active.id));
+
+    if (!savedToken) {
+      setOrganiserMode(false);
+      setOrganiserToken('');
+      return;
+    }
+
+    async function verifySavedToken() {
+      if (supabase) {
+        const { data, error } = await supabase.rpc('verify_organiser', {
+          p_event_id: active.id,
+          p_token: savedToken
+        });
+
+        if (error || !data) {
+          localStorage.removeItem(organiserKey(active.id));
+          setOrganiserMode(false);
+          setOrganiserToken('');
+          return;
+        }
+      } else {
+        const tokens = active.organiser_tokens || [];
+
+        if (!tokens.includes(savedToken)) {
+          setOrganiserMode(false);
+          setOrganiserToken('');
+          return;
+        }
+      }
+
+      setOrganiserToken(savedToken);
+      setOrganiserMode(true);
+    }
+
+    verifySavedToken();
+  }, [active?.id]);
+
   useEffect(() => {
     if (!supabase) return;
 
@@ -250,12 +297,9 @@ function App() {
 
     setCreatedEvent(null);
     setSelected(eventId);
+    setOrganiserMode(true);
 
-    history.replaceState(
-      {},
-      '',
-      `?event=${eventId}`
-    );
+    history.replaceState({}, '', `?event=${eventId}`);
   }
 
   function share(e) {
@@ -351,6 +395,7 @@ function App() {
         );
 
         setOrganiserToken(newOrganiserToken);
+        setOrganiserMode(true);
 
         await loadEvents();
 
@@ -409,6 +454,7 @@ function App() {
         );
 
         setOrganiserToken(newOrganiserToken);
+        setOrganiserMode(true);
       }
 
       setModal(false);
@@ -520,9 +566,9 @@ function App() {
       localStorage.getItem(organiserKey(active.id)) ||
       organiserToken;
 
-    const isOrganiser = !!savedOrganiser;
+    const hasOrganiserAccess = organiserMode && !!savedOrganiser;
 
-    if (!own && !isOrganiser) {
+    if (!own && !hasOrganiserAccess) {
       toast(
         'Only the person who booked this place or the event organiser can remove it.'
       );
@@ -530,7 +576,7 @@ function App() {
     }
 
     const reason =
-      isOrganiser && !own
+      hasOrganiserAccess && !own
         ? 'Removed by event organiser'
         : 'Self-cancelled';
 
@@ -538,7 +584,7 @@ function App() {
       const { error } = await supabase.rpc('remove_booking', {
         p_booking_id: b.id,
         p_cancel_token: own || null,
-        p_organiser_token: isOrganiser ? savedOrganiser : null,
+        p_organiser_token: hasOrganiserAccess ? savedOrganiser : null,
         p_reason: reason
       });
 
@@ -562,7 +608,7 @@ function App() {
       setAudit(old => [
         {
           person: b.player_name,
-          by: isOrganiser ? 'Event organiser' : 'Booking holder',
+          by: hasOrganiserAccess ? 'Event organiser' : 'Booking holder',
           reason,
           at: new Date().toLocaleString()
         },
@@ -603,6 +649,7 @@ function App() {
     }
 
     setOrganiserToken(t.trim());
+    setOrganiserMode(true);
 
     localStorage.setItem(
       organiserKey(active.id),
@@ -610,6 +657,27 @@ function App() {
     );
 
     toast('Organiser controls enabled.');
+  }
+
+  function exitOrganiserMode() {
+    if (active) {
+      localStorage.removeItem(organiserKey(active.id));
+    }
+
+    setOrganiserToken('');
+    setOrganiserMode(false);
+
+    toast('Organiser mode disabled.');
+  }
+
+  function requestRemoveBooking(b) {
+    const confirmed = window.confirm(
+      `Are you sure you want to remove ${b.player_name} from this session?`
+    );
+
+    if (confirmed) {
+      removeBooking(b);
+    }
   }
 
   const full = active && duration(active) >= 120;
@@ -626,6 +694,7 @@ function App() {
               onClick={() => {
                 setSelected(null);
                 setOrganiserToken('');
+                setOrganiserMode(false);
                 history.replaceState({}, '', location.pathname);
               }}
             >
@@ -767,42 +836,75 @@ function App() {
                 </span>
               </div>
 
+              {organiserMode && (
+                <div className="organiser-active-panel">
+                  <div className="organiser-active-copy">
+                    <ShieldCheck size={20}/>
+                    <div>
+                      <strong>Organiser mode enabled</strong>
+                      <span>You can now remove any booking from this session.</span>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    className="organiser-exit-button"
+                    onClick={exitOrganiserMode}
+                  >
+                    <LogOut size={15}/>
+                    Exit
+                  </button>
+                </div>
+              )}
+
               {active.bookings.length === 0 ? (
                 <div className="empty-lineup">
                   No players yet. Be the first to join.
                 </div>
               ) : (
                 <div className="player-list">
-                  {active.bookings.map(b => (
-                    <div className="player-row" key={b.id}>
-                      <div className="avatar">
-                        {b.player_name.trim().slice(0, 1).toUpperCase()}
-                      </div>
+                  {active.bookings.map(b => {
+                    const canRemove =
+                      organiserMode ||
+                      !!localStorage.getItem(tokenKey(b.id));
 
-                      <div className="player-info">
-                        <strong>{b.player_name}</strong>
-                        <span>
-                          {b.slot === 'full'
-                            ? 'Entire session'
-                            : b.slot === 'first'
-                              ? 'First half'
-                              : 'Second half'}
-                        </span>
-                      </div>
+                    return (
+                      <div className="player-row" key={b.id}>
+                        <div className="avatar">
+                          {b.player_name.trim().slice(0, 1).toUpperCase()}
+                        </div>
 
-                      {(localStorage.getItem(tokenKey(b.id)) ||
-                        localStorage.getItem(organiserKey(active.id)) ||
-                        organiserToken) && (
-                        <button
-                          className="remove-button"
-                          onClick={() => removeBooking(b)}
-                          title="Remove booking"
-                        >
-                          <X size={16}/>
-                        </button>
-                      )}
-                    </div>
-                  ))}
+                        <div className="player-info">
+                          <strong>{b.player_name}</strong>
+                          <span>
+                            {b.slot === 'full'
+                              ? 'Entire session'
+                              : b.slot === 'first'
+                                ? 'First half'
+                                : 'Second half'}
+                          </span>
+                        </div>
+
+                        {canRemove && (
+                          <button
+                            type="button"
+                            className={organiserMode ? 'remove-button organiser-remove-button' : 'remove-button'}
+                            onClick={() => requestRemoveBooking(b)}
+                            title={organiserMode ? 'Remove this player' : 'Cancel your booking'}
+                          >
+                            {organiserMode ? (
+                              <>
+                                <X size={15}/>
+                                <span>Remove</span>
+                              </>
+                            ) : (
+                              <X size={16}/>
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </section>
@@ -820,14 +922,18 @@ function App() {
               </p>
             </div>
 
-            <div className="organiser-footer">
-              <button
-                className="secondary-button"
-                onClick={claimOrganiser}
-              >
-                Organiser? Manage this event
-              </button>
-            </div>
+            {!organiserMode && (
+              <div className="organiser-footer">
+                <ShieldCheck size={17}/>
+                <span>Organising this session?</span>
+                <button
+                  className="secondary-button"
+                  onClick={claimOrganiser}
+                >
+                  Enter organiser key
+                </button>
+              </div>
+            )}
 
           </section>
         ) : (
@@ -858,9 +964,6 @@ function App() {
                       key={e.id}
                       onClick={() => {
                         setSelected(e.id);
-                        setOrganiserToken(
-                          localStorage.getItem(organiserKey(e.id)) || ''
-                        );
                         history.replaceState({}, '', `?event=${e.id}`);
                       }}
                     >
