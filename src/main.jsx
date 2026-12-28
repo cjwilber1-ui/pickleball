@@ -1331,22 +1331,20 @@ function App() {
             <form onSubmit={createEvent}>
 
   <div
-    className="capacity-note book-court-first"
-    >
-    <div class="heading">
+    className="capacity-note book-courts"
+  >
+    <div>
     <CalendarDays
       size={20}
       style={{ flexShrink: 0 }}
     />
 
       <h2>Book your courts first</h2>
+
     </div>
 
-      <p style={{ margin: '4px 0 0' }}>
-        This does not book courts. Please book your
-        courts through the Places Leisure app before
-        creating an event here. This is only for letting the wider group
-        know what has been booked and when.
+      <p>
+        Court Club does not book courts. Please book your courts through the Places Leisure app before creating an event here. This website is only for letting the wider group know what has been booked and when.
       </p>
     </div>
   </div>
