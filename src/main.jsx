@@ -12,7 +12,7 @@ const anon = import.meta.env.VITE_SUPABASE_ANON_KEY;
 const supabase = url && anon ? createClient(url, anon) : null;
 
 const LOCATIONS = {
-  Alfreton: 2,
+  Alfreton: 6,
   Ripley: 4,
   Heanor: 4
 };
@@ -26,6 +26,7 @@ function futureDate(days) {
 const demo = [
   {
     id: 'demo-1',
+    public_code: 'DEMA23',
     event_date: futureDate(2),
     start_time: '10:00',
     end_time: '12:00',
@@ -42,6 +43,7 @@ const demo = [
   },
   {
     id: 'demo-2',
+    public_code: 'DEMB24',
     event_date: futureDate(4),
     start_time: '18:00',
     end_time: '20:00',
@@ -57,6 +59,7 @@ const demo = [
   },
   {
     id: 'demo-3',
+    public_code: 'DEMC25',
     event_date: futureDate(6),
     start_time: '09:30',
     end_time: '11:30',
@@ -114,9 +117,44 @@ const counts = e => {
 const tokenKey = id => `court-booking-token-${id}`;
 const organiserKey = id => `court-organiser-${id}`;
 
+// Public links use a short code; database operations still use the UUID.
+function eventReferenceFromUrl() {
+  const match = window.location.pathname.match(/^\/e\/([2-9A-HJ-NP-Z]{6})\/?$/i);
+  if (match) return match[1].toUpperCase();
+
+  return new URLSearchParams(window.location.search).get('event') || null;
+}
+
+function eventMatchesReference(event, reference) {
+  return !!reference && (
+    event.id === reference ||
+    (!!event.public_code && event.public_code === reference.toUpperCase())
+  );
+}
+
+function eventPath(event) {
+  if (event.public_code && /^[2-9A-HJ-NP-Z]{6}$/.test(event.public_code)) {
+    return `/e/${event.public_code}`;
+  }
+  // Legacy links remain supported, including during a staged deployment.
+  return `/?event=${encodeURIComponent(event.id)}`;
+}
+
+function demoEventCode(events) {
+  const alphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+  let code;
+  do {
+    code = Array.from(
+      crypto.getRandomValues(new Uint8Array(6)),
+      value => alphabet[value % alphabet.length]
+    ).join('');
+  } while (events.some(event => event.public_code === code));
+  return code;
+}
+
 function App() {
-  const [events, setEvents] = useState(demo);
-  const [selected, setSelected] = useState(null);
+  const [events, setEvents] = useState(supabase ? [] : demo);
+  const [selected, setSelected] = useState(eventReferenceFromUrl);
   const [modal, setModal] = useState(false);
   const [createdEvent, setCreatedEvent] = useState(null);
   const [loading, setLoading] = useState(!!supabase);
@@ -144,52 +182,42 @@ function App() {
   const [organiserMode, setOrganiserMode] = useState(false);
   const [audit, setAudit] = useState([]);
 
-  // Keep event navigation in the browser history so Android's back gesture,
-  // browser back and browser forward all work with the in-app views.
+  // Keep the overview underneath directly opened event links. Do not add
+  // another overview entry when refreshing an event that is already in history.
   useEffect(() => {
-    const initialEventId = new URLSearchParams(
-      window.location.search
-    ).get('event');
+    const reference = eventReferenceFromUrl();
 
-    if (initialEventId) {
-      window.history.replaceState(
-        { courtClubView: 'overview' },
-        '',
-        window.location.pathname
-      );
-
-      window.history.pushState(
-        {
-          courtClubView: 'event',
-          eventId: initialEventId
-        },
-        '',
-        `?event=${encodeURIComponent(initialEventId)}`
-      );
-    } else {
-      window.history.replaceState(
-        { courtClubView: 'overview' },
-        '',
-        window.location.pathname
-      );
+    if (reference && window.history.state?.courtClubView !== 'event') {
+      const originalUrl = window.location.pathname + window.location.search + window.location.hash;
+      window.history.replaceState({ courtClubView: 'overview' }, '', '/');
+      window.history.pushState({ courtClubView: 'event' }, '', originalUrl);
+    } else if (!reference) {
+      window.history.replaceState({ courtClubView: 'overview' }, '', '/');
     }
 
     function handlePopState() {
-      const eventId = new URLSearchParams(
-        window.location.search
-      ).get('event');
-
-      setSelected(eventId || null);
+      setSelected(eventReferenceFromUrl());
+      setOrganiserToken('');
+      setOrganiserMode(false);
+      setModal(false);
     }
 
     window.addEventListener('popstate', handlePopState);
-
-    return () => {
-      window.removeEventListener('popstate', handlePopState);
-    };
+    return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  const active = events.find(e => e.id === selected);
+  const active = events.find(e => eventMatchesReference(e, selected));
+
+  // Upgrade an old UUID link to its canonical short URL without adding
+  // another history step. The UUID is still used for every database RPC.
+  useEffect(() => {
+    if (!active || !eventMatchesReference(active, eventReferenceFromUrl())) return;
+    const path = eventPath(active);
+    if (window.location.pathname + window.location.search !== path) {
+      window.history.replaceState({ courtClubView: 'event' }, '', path);
+    }
+  }, [active?.id, active?.public_code]);
+
   const activeCapacity = active ? counts(active) : null;
 
   const supportsHalfSessions =
@@ -285,11 +313,6 @@ function App() {
 
     setLoading(false);
 
-    const urlId = new URLSearchParams(location.search).get('event');
-
-    if (urlId) {
-      setSelected(urlId);
-    }
   }
 
   useEffect(() => {
@@ -307,6 +330,7 @@ function App() {
       return;
     }
 
+    let disposed = false;
     async function verifySavedToken() {
       if (supabase) {
         const { data, error } = await supabase.rpc('verify_organiser', {
@@ -314,6 +338,7 @@ function App() {
           p_token: savedToken
         });
 
+        if (disposed) return;
         if (error || !data) {
           localStorage.removeItem(organiserKey(active.id));
           setOrganiserMode(false);
@@ -335,6 +360,7 @@ function App() {
     }
 
     verifySavedToken();
+    return () => { disposed = true; };
   }, [active?.id]);
 
   useEffect(() => {
@@ -383,34 +409,16 @@ function App() {
 
   function continueToCreatedEvent() {
     if (!createdEvent) return;
-
     const eventId = createdEvent.eventId;
-
     setCreatedEvent(null);
-    setSelected(eventId);
-    setOrganiserMode(true);
-
-    window.history.pushState(
-      {
-        courtClubView: 'event',
-        eventId
-      },
-      '',
-      `?event=${encodeURIComponent(eventId)}`
-    );
+    openEvent(eventId);
   }
 
   function openEvent(eventId) {
+    const event = events.find(e => e.id === eventId);
+    const path = eventPath(event || { id: eventId });
     setSelected(eventId);
-
-    window.history.pushState(
-      {
-        courtClubView: 'event',
-        eventId
-      },
-      '',
-      `?event=${encodeURIComponent(eventId)}`
-    );
+    window.history.pushState({ courtClubView: 'event' }, '', path);
   }
 
   function backToOverview() {
@@ -422,16 +430,11 @@ function App() {
     setSelected(null);
     setOrganiserToken('');
     setOrganiserMode(false);
-
-    window.history.replaceState(
-      { courtClubView: 'overview' },
-      '',
-      window.location.pathname
-    );
+    window.history.replaceState({ courtClubView: 'overview' }, '', '/');
   }
 
   async function share(e) {
-    const link = `${window.location.origin}${window.location.pathname}?event=${encodeURIComponent(e.id)}`;
+    const link = new URL(eventPath(e), window.location.origin).href;
     const date = new Date(e.event_date + 'T12:00:00');
     const day = date.getDate();
     const suffix = day >= 11 && day <= 13
@@ -598,6 +601,7 @@ function App() {
 
           const newEvent = {
             id: eventId,
+            public_code: demoEventCode(events),
             ...payload,
             organiser_tokens: [newOrganiserToken],
             bookings: []
@@ -823,11 +827,9 @@ function App() {
       setOrganiserMode(false);
       setSelected(null);
 
-      window.history.replaceState(
-        { courtClubView: 'overview' },
-        '',
-        window.location.pathname
-      );
+      if (eventMatchesReference(active, eventReferenceFromUrl())) {
+        backToOverview();
+      }
 
       toast('Event cancelled. Its booking history has been retained.');
 
@@ -985,7 +987,7 @@ function App() {
                 </div>
               ) : (
                 <>
-                  <h2>Book your spot</h2>
+                  <h2>Save your spot.</h2>
 
                   <form onSubmit={addBooking}>
                     <label>
@@ -1196,6 +1198,17 @@ function App() {
                 <h2>Available sessions</h2>
               </div>
             </div>
+
+            {selected && !loading && !active && (
+              <div className="empty-state" role="status" style={{ marginBottom: 15 }}>
+                <CalendarX size={28}/>
+                <strong>This event is no longer available.</strong>
+                <span>It may have been cancelled, passed, or the link may be incorrect.</span>
+                <button className="secondary-button" onClick={backToOverview}>
+                  <ArrowLeft size={16}/> All events
+                </button>
+              </div>
+            )}
 
             {loading ? (
               <div className="empty-state">Loading sessions…</div>
