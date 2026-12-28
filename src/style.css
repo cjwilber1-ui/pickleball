@@ -38,3 +38,93 @@
   font-size: 16px;
 }
 
+
+/* Organiser management controls */
+
+.organiser-active-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px;
+  margin: 16px 0;
+  border: 1px solid #b8d8c5;
+  border-radius: 12px;
+  background: #f0f8f3;
+}
+
+.organiser-active-copy {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #24633d;
+}
+
+.organiser-active-copy div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.organiser-active-copy strong {
+  font-size: 14px;
+}
+
+.organiser-active-copy span {
+  font-size: 12px;
+  color: #52715d;
+}
+
+.organiser-exit-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  background: transparent;
+  color: #52645a;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.organiser-remove-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 8px 12px;
+  width: auto;
+  height: auto;
+  border-radius: 8px;
+  background: #fff0f0;
+  color: #bd3333;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.organiser-remove-button:hover {
+  background: #ffe0e0;
+}
+
+.organiser-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 24px 0;
+  color: #666;
+  font-size: 13px;
+}
+
+@media (max-width: 480px) {
+  .organiser-active-panel {
+    align-items: flex-start;
+  }
+
+  .organiser-active-copy span {
+    max-width: 190px;
+  }
+}
+
+
