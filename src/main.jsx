@@ -1340,16 +1340,12 @@ function App() {
     />
 
     <div style={{ lineHeight: 1.5 }}>
-      <strong>Book your courts first</strong>
+      <h2>Book your courts first</h2>
 
       <p style={{ margin: '4px 0 0' }}>
-        Court Club does not book courts. Please book your
+        This does not book courts. Please book your
         courts through the Places Leisure app before
-        creating an event here.
-      </p>
-
-      <p style={{ margin: '8px 0 0' }}>
-        This website is only for letting the wider group
+        creating an event here. This is only for letting the wider group
         know what has been booked and when.
       </p>
     </div>
