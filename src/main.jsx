@@ -1328,9 +1328,9 @@ function App() {
               </button>
             </div>
 
-            <form onSubmit={createEvent}>
 
-  <div
+            <form onSubmit={createEvent}>
+            <div
     className="capacity-note book-courts"
   >
     <div>
@@ -1347,7 +1347,6 @@ function App() {
         Court Club does not book courts. Please book your courts through the Places Leisure app before creating an event here. This website is only for letting the wider group know what has been booked and when.
       </p>
     </div>
-  </div>
               <label>
                 Your name
                 <input
