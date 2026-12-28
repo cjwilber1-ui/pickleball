@@ -1,4 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, {
+  useEffect,
+  useMemo,
+  useState,
+  useRef,
+  useLayoutEffect
+} from 'react';
 import { createRoot } from 'react-dom/client';
 import { createClient } from '@supabase/supabase-js';
 import {
@@ -208,6 +214,30 @@ function App() {
 
   const active = events.find(e => eventMatchesReference(e, selected));
 
+  const overviewScrollPosition = useRef(0);
+
+// Let the app manage browser scroll restoration.
+useLayoutEffect(() => {
+  const previous = window.history.scrollRestoration;
+
+  window.history.scrollRestoration = 'manual';
+
+  return () => {
+    window.history.scrollRestoration = previous;
+  };
+}, []);
+
+// Scroll to the top of an event, or restore the overview position.
+useLayoutEffect(() => {
+  if (loading) return;
+
+  window.scrollTo({
+    top: active ? 0 : overviewScrollPosition.current,
+    left: 0,
+    behavior: 'instant'
+  });
+}, [active?.id, selected, loading]);
+
   // Upgrade an old UUID link to its canonical short URL without adding
   // another history step. The UUID is still used for every database RPC.
   useEffect(() => {
@@ -414,12 +444,23 @@ function App() {
     openEvent(eventId);
   }
 
-  function openEvent(eventId) {
-    const event = events.find(e => e.id === eventId);
-    const path = eventPath(event || { id: eventId });
-    setSelected(eventId);
-    window.history.pushState({ courtClubView: 'event' }, '', path);
+function openEvent(eventId) {
+  // Remember where the user was on the event list.
+  if (!active) {
+    overviewScrollPosition.current = window.scrollY;
   }
+
+  const event = events.find(e => e.id === eventId);
+  const path = eventPath(event || { id: eventId });
+
+  setSelected(eventId);
+
+  window.history.pushState(
+    { courtClubView: 'event' },
+    '',
+    path
+  );
+}
 
   function backToOverview() {
     if (window.history.state?.courtClubView === 'event') {
