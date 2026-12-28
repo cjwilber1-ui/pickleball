@@ -1,139 +1,70 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { createRoot } from 'react-dom/client';
-import { createClient } from '@supabase/supabase-js';
-import { CalendarDays, Clock3, MapPin, Plus, Users, ArrowLeft, Share2, X, Trash2, Check, Copy, ShieldCheck, CircleHelp } from 'lucide-react';
-import './style.css';
+<>
+  <section className="events-section">
+    <div className="section-head">
+      <div>
+        <div className="eyebrow">COURT CLUB</div>
+        <h2>Available sessions</h2>
+      </div>
+    </div>
 
-const url = import.meta.env.VITE_SUPABASE_URL;
-const anon = import.meta.env.VITE_SUPABASE_ANON_KEY;
-const supabase = url && anon ? createClient(url, anon) : null;
-const demo = [
- {id:'demo-1', event_date:futureDate(2), start_time:'10:00', end_time:'12:00', location:'Oxford Sports Centre', courts:2, creator_name:'Jamie', bookings:[
-  {id:'b1',player_name:'Jamie',slot:'full'},{id:'b2',player_name:'Alex',slot:'full'},{id:'b3',player_name:'Sam',slot:'first'},{id:'b4',player_name:'Chris',slot:'second'}
- ]},
- {id:'demo-2', event_date:futureDate(4), start_time:'18:00', end_time:'20:00', location:'Abingdon Leisure Centre', courts:2, creator_name:'Morgan', bookings:[
-  {id:'b5',player_name:'Morgan',slot:'full'},{id:'b6',player_name:'Taylor',slot:'full'},{id:'b7',player_name:'Riley',slot:'full'}
- ]},
- {id:'demo-3', event_date:futureDate(6), start_time:'09:30', end_time:'11:30', location:'Iffley Sports Centre', courts:3, creator_name:'Jordan', bookings:[
-  {id:'b8',player_name:'Jordan',slot:'first'},{id:'b9',player_name:'Casey',slot:'second'}
- ]}
-];
-function futureDate(days){const d=new Date();d.setDate(d.getDate()+days);return d.toISOString().slice(0,10)}
-const fmtDate = d => new Date(d+'T12:00:00').toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'});
-const fmtShort = d => new Date(d+'T12:00:00').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'});
-const mins = t => {const [h,m]=t.split(':').map(Number);return h*60+m};
-const duration = e => mins(e.end_time)-mins(e.start_time);
-const counts = e => {
- const first=e.bookings.filter(b=>b.slot==='full'||b.slot==='first').length;
- const second=e.bookings.filter(b=>b.slot==='full'||b.slot==='second').length;
- const cap=e.courts*5;
- return {first,second,cap,available:Math.min(cap-first,cap-second)};
-};
-const tokenKey = id => `court-booking-token-${id}`;
-function App(){
- const [events,setEvents]=useState(demo), [selected,setSelected]=useState(null), [modal,setModal]=useState(false);
- const [loading,setLoading]=useState(!!supabase), [notice,setNotice]=useState('');
- const [myTokens,setMyTokens]=useState(()=>Object.fromEntries(events.flatMap(e=>e.bookings.map(b=>[b.id,localStorage.getItem(tokenKey(b.id))||'']))));
- const [filter,setFilter]=useState('upcoming');
- const [form,setForm]=useState({event_date:futureDate(3),start_time:'18:00',end_time:'20:00',location:'',courts:'2',creator_name:''});
- const [join,setJoin]=useState({name:'',slot:'full'});
- const [organiserToken,setOrganiserToken]=useState('');
- const [audit,setAudit]=useState([]);
- const active=events.find(e=>e.id===selected);
- useEffect(()=>{if(!supabase){setLoading(false);return;} loadEvents();},[]);
- async function loadEvents(){
-  const {data: eventRows,error}=await supabase.from('public_events').select('*').gte('event_date',new Date().toISOString().slice(0,10)).order('event_date').order('start_time');
-  if(error){setNotice('Could not load shared events. Check your Supabase setup.');setLoading(false);return;}
-  const {data: bookingRows,error: bookingError}=await supabase.from('public_bookings').select('*');
-  if(bookingError){setNotice('Could not load player lists. Check your Supabase setup.');setLoading(false);return;}
-  setEvents((eventRows||[]).map(e=>({...e,bookings:(bookingRows||[]).filter(b=>b.event_id===e.id)})));setLoading(false);
-  const urlId=new URLSearchParams(location.search).get('event');if(urlId)setSelected(urlId);
- }
- useEffect(()=>{if(!supabase)return;const ch=supabase.channel('public-bookings').on('postgres_changes',{event:'*',schema:'public',table:'events'},loadEvents).on('postgres_changes',{event:'*',schema:'public',table:'bookings'},loadEvents).subscribe();return()=>supabase.removeChannel(ch)},[]);
- const visible=useMemo(()=>events.filter(e=>filter==='upcoming'||e.event_date===futureDate(0)),[events,filter]);
- function toast(s){setNotice(s);setTimeout(()=>setNotice(''),3500)}
- function share(e){const link=`${location.origin}${location.pathname}?event=${e.id}`;navigator.clipboard?.writeText(link);toast('Event link copied — ready to share in WhatsApp.')}
- async function createEvent(ev){
-  ev.preventDefault();
-  if(mins(form.end_time)<=mins(form.start_time)){toast('End time must be after start time.');return;}
-  if(!form.location.trim()||!form.creator_name.trim())return;
-  const payload={event_date:form.event_date,start_time:form.start_time,end_time:form.end_time,location:form.location.trim(),courts:Number(form.courts),creator_name:form.creator_name.trim()};
-  if(supabase){
-   const {data,error}=await supabase.rpc('create_event',payload);
-   if(error){toast(error.message);return;}
-   await loadEvents();setSelected(data.event_id);setOrganiserToken(data.organiser_token);localStorage.setItem(`court-organiser-${data.event_id}`,data.organiser_token);
-  } else {
-   const id=crypto.randomUUID(), org=crypto.randomUUID();
-   const e={id,...payload,organiser_token:org,bookings:[]};
-   setEvents(old=>[...old,e]);setSelected(id);setOrganiserToken(org);localStorage.setItem(`court-organiser-${id}`,org);
-  }
-  setModal(false);setForm({...form,location:'',creator_name:''});toast('Event created. Save the organiser link somewhere safe.');
- }
- async function addBooking(ev){
-  ev.preventDefault();if(!active||!join.name.trim())return;
-  if(join.slot!=='full'&&duration(active)<120){toast('Half-session bookings need an event of at least 2 hours.');return;}
-  const c=counts(active), slot=join.slot;
-  if((slot==='full'&&(c.first>=c.cap||c.second>=c.cap))||(slot==='first'&&c.first>=c.cap)||(slot==='second'&&c.second>=c.cap)){toast('Sorry, there are no spaces left for that time.');return;}
-  if(active.bookings.some(b=>b.player_name.trim().toLowerCase()===join.name.trim().toLowerCase())){toast('That name is already on this event.');return;}
-  const token=crypto.randomUUID();
-  if(supabase){
-   const {data,error}=await supabase.rpc('book_event',{p_event_id:active.id,p_player_name:join.name.trim(),p_slot:slot,p_cancel_token:token});
-   if(error){toast(error.message);return;}
-   const bookingId=data.booking_id;localStorage.setItem(tokenKey(bookingId),token);
-  } else {
-   const b={id:crypto.randomUUID(),player_name:join.name.trim(),slot,cancel_token:token};
-   setEvents(old=>old.map(e=>e.id===active.id?{...e,bookings:[...e.bookings,b]}:e));
-   localStorage.setItem(tokenKey(b.id),token);
-  }
-  setJoin({name:'',slot:'full'});toast('You’re on the list!');
-  if(supabase)loadEvents();
- }
- async function removeBooking(b){
-  const own=localStorage.getItem(tokenKey(b.id));
-  const savedOrganiser = localStorage.getItem(`court-organiser-${active.id}`) || organiserToken;
-const isOrganiser = !!savedOrganiser;
-  if(!own&&!isOrganiser){toast('Only the person who booked this place or the event organiser can remove it.');return;}
-  const reason=isOrganiser&&!own?'Removed by event organiser':'Self-cancelled';
-  if(supabase){
-   const {error}=await supabase.rpc('remove_booking',{p_booking_id:b.id,p_cancel_token:own||null,p_organiser_token:isOrganiser?savedOrganiser:null,p_reason:reason});
-   if(error){toast(error.message);return;}
-  }else{
-   setEvents(old=>old.map(e=>e.id===active.id?{...e,bookings:e.bookings.filter(x=>x.id!==b.id)}:e));
-   setAudit(old=>[{person:b.player_name,by:isOrganiser?'Event organiser':'Booking holder',reason,at:new Date().toLocaleString()},...old]);
-  }
-  localStorage.removeItem(tokenKey(b.id));toast(`${b.player_name} removed.`);if(supabase)loadEvents();
- }
- async function claimOrganiser(){
-  const t=prompt('Paste your private organiser token');if(!t)return;
-  if(supabase){const {data,error}=await supabase.rpc('verify_organiser',{p_event_id:active.id,p_token:t});if(error||!data){toast('That organiser token is not valid.');return;}}
-  else if(t!==active.organiser_token){toast('That organiser token is not valid.');return;}
-  setOrganiserToken(t);localStorage.setItem(`court-organiser-${active.id}`,t);toast('Organiser controls enabled.');
- }
- const full=active&&duration(active)>=120;
- return <div className="app-shell">
-  <main>
-   {active? <section className="event-view">
-    <button className="back-link" onClick={()=>{setSelected(null);history.replaceState({},'',location.pathname)}}><ArrowLeft size={16}/> All events</button>
-    <div className="event-heading"><div><div className="eyebrow">GAME DETAILS</div><h1>{fmtDate(active.event_date)}</h1><div className="hero-time"><Clock3 size={20}/>{active.start_time.slice(0,5)} – {active.end_time.slice(0,5)}</div></div><button className="icon-button" onClick={()=>share(active)} title="Share event"><Share2/></button></div>
-    <div className="detail-strip"><span><MapPin/>{active.location}</span><span><Users/>{active.courts} courts · {counts(active).cap} capacity</span></div>
-    <div className="capacity-grid"><div className="capacity-card"><span>FIRST HALF</span><strong>{counts(active).cap-counts(active).first} <small>spaces left</small></strong><div className="meter"><i style={{width:`${counts(active).first/counts(active).cap*100}%`}}/></div></div><div className="capacity-card"><span>SECOND HALF</span><strong>{counts(active).cap-counts(active).second} <small>spaces left</small></strong><div className="meter"><i style={{width:`${counts(active).second/counts(active).cap*100}%`}}/></div></div></div>
-    <section className="panel"><div className="section-head"><div><div className="eyebrow">THE LINE-UP</div><h2>Who's playing?</h2></div><span className="count-pill">{active.bookings.length} booked</span></div>
-     {active.bookings.length===0?<div className="empty-lineup">No players yet. Be the first to join.</div>:<div className="player-list">{active.bookings.map((b,i)=><div className="player-row" key={b.id}><div className="avatar">{b.player_name.trim().slice(0,1).toUpperCase()}</div><div className="player-info"><strong>{b.player_name}</strong><span>{b.slot==='full'?'Entire session':b.slot==='first'?'First half':'Second half'}</span></div>{(localStorage.getItem(tokenKey(b.id))||localStorage.getItem(`court-organiser-${active.id}`)||organiserToken)&&<button className="remove-button" onClick={()=>removeBooking(b)} title="Remove booking"><X size={16}/></button>}</div>)}</div>}
-     <button className="text-button" onClick={claimOrganiser}><ShieldCheck size={15}/> Event organiser? Unlock management</button>
-    </section>
-    <section className="panel join-panel"><div className="eyebrow">JOIN THE GAME</div><h2>Save your spot.</h2><form onSubmit={addBooking}><label>Your name<input value={join.name} onChange={e=>setJoin({...join,name:e.target.value})} maxLength="50" placeholder="Enter your name" required/></label><label>How long are you playing?</label><div className="slot-options"><button type="button" className={join.slot==='full'?'slot selected':'slot'} onClick={()=>setJoin({...join,slot:'full'})}><strong>Full session</strong><span>{active.start_time.slice(0,5)} – {active.end_time.slice(0,5)}</span></button>{full&&<><button type="button" className={join.slot==='first'?'slot selected':'slot'} onClick={()=>setJoin({...join,slot:'first'})}><strong>First half</strong><span>{active.start_time.slice(0,5)} – {addHour(active.start_time)}</span></button><button type="button" className={join.slot==='second'?'slot selected':'slot'} onClick={()=>setJoin({...join,slot:'second'})}><strong>Second half</strong><span>{addHour(active.start_time)} – {active.end_time.slice(0,5)}</span></button></>}</div><button className="primary-button" type="submit"><Plus size={18}/> Add me to the list</button></form></section>
-    <div className="share-footer"><button className="secondary-button" onClick={()=>share(active)}><Copy size={16}/> Copy event link to share</button><p>Share this link in your WhatsApp group so everyone can join.</p></div>
-   </section>:<>
-    <section className="welcome"><button className="primary-button create-cta" onClick={()=>setModal(true)}><Plus size={18}/> Create an event</button></div></section>
-    <section className="events-section">
-     {loading?<div className="empty-state">Loading games…</div>:visible.length===0?<div className="empty-state"><CalendarDays size={28}/><strong>No games lined up yet.</strong><span>Be the first to organise one.</span><button className="text-button" onClick={()=>setModal(true)}>Create an event <Plus size={15}/></button></div>:<div className="event-grid">{visible.map(e=>{const c=counts(e);return <article className="event-card" key={e.id} onClick={()=>{setSelected(e.id);history.replaceState({},'',`?event=${e.id}`)}}><div className="card-date"><CalendarDays size={15}/>{fmtShort(e.event_date)}</div><h3>{e.start_time.slice(0,5)} <span>—</span> {e.end_time.slice(0,5)}</h3><div className="card-location"><MapPin size={15}/>{e.location}</div><div className="card-bottom"><span><Users size={15}/>{e.courts} courts</span><strong className={c.available===0?'full':''}>{c.available===0?'Full':`${c.available} spaces available`}</strong></div><div className="dual-meter"><i style={{width:`${c.first/c.cap*100}%`}}/><i style={{width:`${c.second/c.cap*100}%`}}/></div><div className="meter-labels"><span>1st half: {c.cap-c.first} free</span><span>2nd half: {c.cap-c.second} free</span></div></article>})}</div>}
-    </section>
-   </>}
-  </main>
-  {modal&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setModal(false)}}><div className="modal"><div className="modal-head"><div><div className="eyebrow">MAKE IT HAPPEN</div><h2>Create an event</h2></div><button className="icon-button" onClick={()=>setModal(false)}><X/></button></div><form onSubmit={createEvent}><label>Your name<input value={form.creator_name} onChange={e=>setForm({...form,creator_name:e.target.value})} placeholder="Who is organising?" required/></label><label>Date<input type="date" min={futureDate(0)} value={form.event_date} onChange={e=>setForm({...form,event_date:e.target.value})} required/></label><div className="form-row"><label>From<input type="time" value={form.start_time} onChange={e=>setForm({...form,start_time:e.target.value})} required/></label><label>Until<input type="time" value={form.end_time} onChange={e=>setForm({...form,end_time:e.target.value})} required/></label></div><label>Location<input value={form.location} onChange={e=>setForm({...form,location:e.target.value})} placeholder="Venue or meeting point" required maxLength="120"/></label><label>Number of courts</label><div className="court-options">{[1,2,3,4].map(n=><button type="button" key={n} className={Number(form.courts)===n?'court-option active':'court-option'} onClick={()=>setForm({...form,courts:String(n)})}>{n}</button>)}</div><div className="capacity-note"><Users size={16}/><span>Up to <strong>{Number(form.courts)*5} players</strong> at any one time</span></div><button className="primary-button submit-button" type="submit">Create event <ArrowLeft className="arrow-flip" size={17}/></button></form></div></div>}
-  {notice&&<div className="toast"><Check size={16}/>{notice}</div>}
-  <div className="demo-banner">{supabase?'CONNECTED TO SHARED DATABASE':'PREVIEW MODE · Add Supabase keys to enable shared live bookings'}</div>
- </div>
-}
-function addHour(t){const [h,m]=t.split(':').map(Number);return `${String((h+1)%24).padStart(2,'0')}:${String(m).padStart(2,'0')}`}
-createRoot(document.getElementById('root')).render(<App/>);
+    {loading ? (
+      <div className="empty-state">Loading sessions…</div>
+    ) : visible.length === 0 ? (
+      <div className="empty-state">
+        <CalendarDays size={28}/>
+        <strong>No sessions available yet.</strong>
+        <span>Be the first to organise a game.</span>
+      </div>
+    ) : (
+      <div className="event-grid">
+        {visible.map(e => {
+          const c = counts(e);
+          return (
+            <article
+              className="event-card"
+              key={e.id}
+              onClick={() => {
+                setSelected(e.id);
+                history.replaceState({}, '', `?event=${e.id}`);
+              }}
+            >
+              <div className="card-date">
+                <CalendarDays size={15}/>
+                {fmtShort(e.event_date)}
+              </div>
+              <h3>{e.start_time.slice(0,5)} – {e.end_time.slice(0,5)}</h3>
+              <div className="card-location">
+                <MapPin size={15}/>{e.location}
+              </div>
+              <div className="card-bottom">
+                <span><Users size={15}/>{e.courts} courts</span>
+                <strong className={c.available===0?'full':''}>
+                  {c.available===0?'Full':`${c.available} spaces available`}
+                </strong>
+              </div>
+              <div className="dual-meter">
+                <i style={{width:`${c.first/c.cap*100}%`}}/>
+                <i style={{width:`${c.second/c.cap*100}%`}}/>
+              </div>
+              <div className="meter-labels">
+                <span>1st half: {c.cap-c.first} free</span>
+                <span>2nd half: {c.cap-c.second} free</span>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+    )}
+  </section>
+</>
+{!active && (
+  <div className="fixed-create">
+    <button
+      className="primary-button"
+      onClick={() => setModal(true)}
+    >
+      <Plus size={20}/>
+      Create a new event
+    </button>
+  </div>
+)}
