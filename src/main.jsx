@@ -1,48 +1,58 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { createRoot } from 'react-dom/client';
-import { createClient } from '@supabase/supabase-js';
-import {
-  CalendarDays, Clock3, MapPin, Plus, Users, ArrowLeft,
-  Share2, X, Check, Copy, ShieldCheck, LogOut, CalendarX
-} from 'lucide-react';
-import './style.css';
+                  (_, i) => i + 1
+                ).map(n => (
+                  <button
+                    type="button"
+                    key={n}
+                    className={
+                      Number(form.courts) === n
+                        ? 'court-option active'
+                        : 'court-option'
+                    }
+                    onClick={() =>
+                      setForm({ ...form, courts: String(n) })
+                    }
+                  >
+                    {n}
+                  </button>
+                ))}
+              </div>
 
-const url = import.meta.env.VITE_SUPABASE_URL;
-const anon = import.meta.env.VITE_SUPABASE_ANON_KEY;
-const supabase = url && anon ? createClient(url, anon) : null;
+              <div className="capacity-note">
+                <Users size={16}/>
+                <span>
+                  Up to <strong>{Number(form.courts) * 5} players</strong> at any one time
+                </span>
+              </div>
 
-const LOCATIONS = {
-  Alfreton: 6,
-  Ripley: 4,
-  Heanor: 4
-};
+              <button
+                className="primary-button submit-button"
+                type="submit"
+                disabled={creating}
+              >
+                {creating ? 'Creating event…' : 'Create event'}
+                {!creating && <ArrowLeft className="arrow-flip" size={17}/>}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
 
-function futureDate(days) {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  return d.toISOString().slice(0, 10);
-}
+      {createdEvent && (
+        <div className="modal-backdrop organiser-token-backdrop">
+          <div className="modal organiser-token-modal">
+            <div className="modal-head">
+              <div>
+                <div className="eyebrow">
+                  {createdEvent.merged ? 'SESSION UPDATED' : 'SUCCESS'}
+                </div>
+                <h2>
+                  {createdEvent.merged
+                    ? 'Courts added successfully'
+                    : 'Event created successfully'}
+                </h2>
+              </div>
 
-const demo = [
-  {
-    id: 'demo-1',
-    event_date: futureDate(2),
-    start_time: '10:00',
-    end_time: '12:00',
-    location: 'Alfreton',
-    courts: 2,
-    creator_name: 'Jamie',
-    organiser_tokens: [],
-    bookings: [
-      { id: 'b1', player_name: 'Jamie', slot: 'full' },
-      { id: 'b2', player_name: 'Alex', slot: 'full' },
-      { id: 'b3', player_name: 'Sam', slot: 'first' },
-      { id: 'b4', player_name: 'Chris', slot: 'second' }
-    ]
-  },
-  {
-    id: 'demo-2',
-    event_date: futureDate(4),
-    start_time: '18:00',
-    end_time: '20:00',
-    location: 'Ripley',
+              <div className="success-icon">
+                <ShieldCheck size={26}/>
+              </div>
+            </div>
