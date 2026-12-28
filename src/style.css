@@ -197,5 +197,37 @@
   }
 }
 
+.token-heading {
+    display: flex;
+    flex-direction: column;
+}
+
+.organiser-token-value {
+    display: flex;
+    background:  #f1f1f1;
+    width: 100%;
+    border: 1px dashed #222;
+    margin: 1rem 0;
+    padding: 1rem;
+    justify-content: center;
+    align-items: center;
+}
+
+code {
+    width: calc(100% - 40px - 1rem);
+    overflow-wrap: break-word;
+    display: block;
+    margin: 0 1rem 0 0;
+}
+
+.organiser-token-value span {
+    width: 50%;
+    overflow-wrap: break-word;
+}
+
+.token-heading strong {
+    font-size: 24px;
+}
+
 
 
