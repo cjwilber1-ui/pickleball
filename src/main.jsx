@@ -1344,7 +1344,7 @@ function App() {
     </div>
 
       <p>
-        Court Club does not book courts. Please book your courts through the Places Leisure app before creating an event here. This website is only for letting the wider group know what has been booked and when.
+        This does not book courts. Please book your courts through the Places Leisure app before creating an event here. This website is only for letting the wider group know what has been booked and when.
       </p>
     </div>
               <label>
