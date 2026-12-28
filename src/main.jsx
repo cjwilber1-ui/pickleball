@@ -1003,7 +1003,7 @@ function App() {
                             ].filter(Boolean).join(' ')}
                             onClick={() => setJoin({ ...join, slot: 'first' })}
                           >
-                            <strong>First half</strong>
+                            <strong>First half only</strong>
                             <span>
                               {firstHalfFull
                                 ? 'Fully booked'
@@ -1021,7 +1021,7 @@ function App() {
                             ].filter(Boolean).join(' ')}
                             onClick={() => setJoin({ ...join, slot: 'second' })}
                           >
-                            <strong>Second half</strong>
+                            <strong>Second half only</strong>
                             <span>
                               {secondHalfFull
                                 ? 'Fully booked'
