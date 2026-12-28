@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { createClient } from '@supabase/supabase-js';
 import {
   CalendarDays, Clock3, MapPin, Plus, Users, ArrowLeft,
-  Share2, X, Check, Copy, ShieldCheck, LogOut
+  Share2, X, Check, Copy, ShieldCheck, LogOut, CalendarX
 } from 'lucide-react';
 import './style.css';
 
@@ -122,6 +122,7 @@ function App() {
   const [createdEvent, setCreatedEvent] = useState(null);
   const [loading, setLoading] = useState(!!supabase);
   const [creating, setCreating] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [notice, setNotice] = useState('');
 
   const [filter] = useState('upcoming');
@@ -623,6 +624,76 @@ function App() {
     if (supabase) loadEvents();
   }
 
+  // Cancel the entire event, retaining its database history.
+  async function cancelEvent() {
+    if (!active || !organiserMode || cancelling) return;
+
+    const confirmed = window.confirm(
+      `Cancel the entire ${active.location} session on ${fmtDate(active.event_date)}?\n\n` +
+      `This will remove the event from the public sessions list and prevent any more bookings.\n\n` +
+      `Existing player bookings and the event history will be retained in the database.\n\n` +
+      `This action cannot be undone.`
+    );
+
+    if (!confirmed) return;
+
+    const eventId = active.id;
+
+    const savedOrganiser =
+      localStorage.getItem(organiserKey(eventId)) ||
+      organiserToken;
+
+    if (!savedOrganiser) {
+      toast('Your organiser token could not be found. Please verify your organiser access again.');
+      return;
+    }
+
+    setCancelling(true);
+
+    try {
+      if (supabase) {
+        const { data, error } = await supabase.rpc('cancel_event', {
+          p_event_id: eventId,
+          p_organiser_token: savedOrganiser
+        });
+
+        if (error) {
+          toast(error.message);
+          return;
+        }
+
+        if (!data) {
+          toast('This event may already have been cancelled.');
+          await loadEvents();
+          return;
+        }
+      }
+
+      // Remove from the local public sessions list.
+      // The Supabase event and bookings themselves are retained.
+      setEvents(old => old.filter(e => e.id !== eventId));
+
+      localStorage.removeItem(organiserKey(eventId));
+
+      setOrganiserToken('');
+      setOrganiserMode(false);
+      setSelected(null);
+
+      history.replaceState({}, '', location.pathname);
+
+      toast('Event cancelled. Its booking history has been retained.');
+
+      if (supabase) {
+        await loadEvents();
+      }
+
+    } catch (error) {
+      toast(error.message || 'Could not cancel this event.');
+    } finally {
+      setCancelling(false);
+    }
+  }
+
   async function claimOrganiser() {
     const t = prompt('Paste your private organiser token');
 
@@ -842,7 +913,7 @@ function App() {
                     <ShieldCheck size={20}/>
                     <div>
                       <strong>Organiser mode enabled</strong>
-                      <span>You can now remove any booking from this session.</span>
+                      <span>You can manage this session and remove any booking.</span>
                     </div>
                   </div>
 
@@ -854,6 +925,26 @@ function App() {
                     <LogOut size={15}/>
                     Exit
                   </button>
+
+                  <div className="organiser-cancel-section">
+                    <div className="organiser-cancel-copy">
+                      <strong>Cancel entire event</strong>
+                      <span>
+                        Remove this session from the public list and prevent further bookings.
+                        Existing bookings and history will be retained.
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="cancel-event-button"
+                      onClick={cancelEvent}
+                      disabled={cancelling}
+                    >
+                      <CalendarX size={16}/>
+                      {cancelling ? 'Cancelling event…' : 'Cancel event'}
+                    </button>
+                  </div>
                 </div>
               )}
 
