@@ -12,7 +12,7 @@ const anon = import.meta.env.VITE_SUPABASE_ANON_KEY;
 const supabase = url && anon ? createClient(url, anon) : null;
 
 const LOCATIONS = {
-  Alfreton: 6,
+  Alfreton: 2,
   Ripley: 4,
   Heanor: 4
 };
