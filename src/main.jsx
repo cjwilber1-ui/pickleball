@@ -210,7 +210,7 @@ function calendarFile(details) {
     'DTSTART:' + start, 'DTEND:' + end,
     'SUMMARY:' + calendarEscape(details.title),
     'LOCATION:' + calendarEscape(details.location),
-    'DESCRIPTION:' + calendarEscape('View your Court Club session: ' + details.url),
+    'DESCRIPTION:' + calendarEscape('View your session: ' + details.url),
     'URL:' + details.url, 'END:VEVENT', 'END:VCALENDAR'
   ];
   // Fold content lines at 75 UTF-8 bytes, as required by iCalendar.
@@ -237,7 +237,7 @@ function googleCalendarUrl(details) {
       calendarStamp(ukCalendarDate(details.date, details.endTime)),
     ctz: 'Europe/London',
     location: details.location,
-    details: 'View your Court Club session: ' + details.url
+    details: 'View your session: ' + details.url
   });
   return 'https://calendar.google.com/calendar/render?' + params.toString();
 }
@@ -1508,10 +1508,8 @@ function App() {
                 <div style={{ lineHeight: 1.5 }}>
                   <strong>Book your courts first</strong>
                   <p style={{ margin: '4px 0 0' }}>
-                    Court Club does not book courts. Please book your courts through the
+                    This does not book courts. Please book your courts through the
                     Places Leisure app before creating an event here.
-                  </p>
-                  <p style={{ margin: '8px 0 0' }}>
                     This website is only for letting the wider group know what has
                     been booked and when.
                   </p>
