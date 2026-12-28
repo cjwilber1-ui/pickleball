@@ -1331,16 +1331,16 @@ function App() {
             <form onSubmit={createEvent}>
 
   <div
-    className="capacity-note"
-    style={{ alignItems: 'flex-start' }}
-  >
+    className="capacity-note book-court-first"
+    >
+    <div class="heading">
     <CalendarDays
       size={20}
       style={{ flexShrink: 0 }}
     />
 
-    <div style={{ lineHeight: 1.5 }}>
       <h2>Book your courts first</h2>
+    </div>
 
       <p style={{ margin: '4px 0 0' }}>
         This does not book courts. Please book your
