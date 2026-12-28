@@ -104,7 +104,10 @@ const counts = e => {
     b => b.slot === 'full' || b.slot === 'second'
   ).length;
 
-  const cap = e.courts * 5;
+  // One-off capacity limit for the Ripley session 5PRMAP.
+  const cap = e.public_code === '5PRMAP'
+    ? Math.min(16, e.courts * 5)
+    : e.courts * 5;
 
   return {
     first,
