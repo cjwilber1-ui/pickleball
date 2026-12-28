@@ -4,13 +4,19 @@ import { createRoot } from 'react-dom/client';
 import { createClient } from '@supabase/supabase-js';
 import {
   CalendarDays, Clock3, MapPin, Plus, Users, ArrowLeft,
-  Share2, X, Check, Copy, ShieldCheck
+  Share2, X, Check, Copy
 } from 'lucide-react';
 import './style.css';
 
 const url = import.meta.env.VITE_SUPABASE_URL;
 const anon = import.meta.env.VITE_SUPABASE_ANON_KEY;
 const supabase = url && anon ? createClient(url, anon) : null;
+
+const LOCATIONS = {
+  Alfreton: 6,
+  Ripley: 4,
+  Heanor: 4
+};
 
 function futureDate(days) {
   const d = new Date();
@@ -24,9 +30,10 @@ const demo = [
     event_date: futureDate(2),
     start_time: '10:00',
     end_time: '12:00',
-    location: 'Oxford Sports Centre',
+    location: 'Alfreton',
     courts: 2,
     creator_name: 'Jamie',
+    organiser_tokens: [],
     bookings: [
       { id: 'b1', player_name: 'Jamie', slot: 'full' },
       { id: 'b2', player_name: 'Alex', slot: 'full' },
@@ -39,9 +46,10 @@ const demo = [
     event_date: futureDate(4),
     start_time: '18:00',
     end_time: '20:00',
-    location: 'Abingdon Leisure Centre',
+    location: 'Ripley',
     courts: 2,
     creator_name: 'Morgan',
+    organiser_tokens: [],
     bookings: [
       { id: 'b5', player_name: 'Morgan', slot: 'full' },
       { id: 'b6', player_name: 'Taylor', slot: 'full' },
@@ -53,9 +61,10 @@ const demo = [
     event_date: futureDate(6),
     start_time: '09:30',
     end_time: '11:30',
-    location: 'Iffley Sports Centre',
+    location: 'Heanor',
     courts: 3,
     creator_name: 'Jordan',
+    organiser_tokens: [],
     bookings: [
       { id: 'b8', player_name: 'Jordan', slot: 'first' },
       { id: 'b9', player_name: 'Casey', slot: 'second' }
@@ -104,6 +113,7 @@ const counts = e => {
 };
 
 const tokenKey = id => `court-booking-token-${id}`;
+const organiserKey = id => `court-organiser-${id}`;
 
 function App() {
   const [events, setEvents] = useState(demo);
@@ -112,24 +122,13 @@ function App() {
   const [loading, setLoading] = useState(!!supabase);
   const [notice, setNotice] = useState('');
 
-  const [myTokens] = useState(() =>
-    Object.fromEntries(
-      demo.flatMap(e =>
-        e.bookings.map(b => [
-          b.id,
-          localStorage.getItem(tokenKey(b.id)) || ''
-        ])
-      )
-    )
-  );
-
   const [filter] = useState('upcoming');
 
   const [form, setForm] = useState({
     event_date: futureDate(3),
     start_time: '18:00',
     end_time: '20:00',
-    location: '',
+    location: 'Alfreton',
     courts: '2',
     creator_name: ''
   });
@@ -239,6 +238,18 @@ function App() {
     toast('Event link copied — ready to share in WhatsApp.');
   }
 
+  function changeLocation(value) {
+    const maxCourts = LOCATIONS[value];
+
+    setForm(old => ({
+      ...old,
+      location: value,
+      courts: String(
+        Math.min(Number(old.courts) || 1, maxCourts)
+      )
+    }));
+  }
+
   async function createEvent(ev) {
     ev.preventDefault();
 
@@ -247,16 +258,39 @@ function App() {
       return;
     }
 
-    if (!form.location.trim() || !form.creator_name.trim()) return;
+    if (!form.location || !LOCATIONS[form.location]) {
+      toast('Please select a valid location.');
+      return;
+    }
+
+    if (!form.creator_name.trim()) {
+      toast('Please enter your name.');
+      return;
+    }
+
+    const maxCourts = LOCATIONS[form.location];
+    const requestedCourts = Number(form.courts);
+
+    if (
+      requestedCourts < 1 ||
+      requestedCourts > maxCourts
+    ) {
+      toast(`You can select between 1 and ${maxCourts} courts at ${form.location}.`);
+      return;
+    }
 
     const payload = {
       event_date: form.event_date,
       start_time: form.start_time,
       end_time: form.end_time,
-      location: form.location.trim(),
-      courts: Number(form.courts),
+      location: form.location,
+      courts: requestedCourts,
       creator_name: form.creator_name.trim()
     };
+
+    let merged = false;
+    let eventId;
+    let newOrganiserToken;
 
     if (supabase) {
       const { data, error } = await supabase.rpc(
@@ -269,42 +303,97 @@ function App() {
         return;
       }
 
-      await loadEvents();
-
-      setSelected(data.event_id);
-      setOrganiserToken(data.organiser_token);
+      eventId = data.event_id;
+      newOrganiserToken = data.organiser_token;
+      merged = !!data.merged;
 
       localStorage.setItem(
-        `court-organiser-${data.event_id}`,
-        data.organiser_token
+        organiserKey(eventId),
+        newOrganiserToken
       );
+
+      setOrganiserToken(newOrganiserToken);
+
+      await loadEvents();
+
     } else {
-      const id = crypto.randomUUID();
-      const org = crypto.randomUUID();
+      const existing = events.find(e =>
+        e.event_date === payload.event_date &&
+        e.start_time.slice(0, 5) === payload.start_time &&
+        e.end_time.slice(0, 5) === payload.end_time &&
+        e.location.toLowerCase() === payload.location.toLowerCase()
+      );
 
-      const e = {
-        id,
-        ...payload,
-        organiser_token: org,
-        bookings: []
-      };
+      newOrganiserToken = crypto.randomUUID();
 
-      setEvents(old => [...old, e]);
-      setSelected(id);
-      setOrganiserToken(org);
+      if (existing) {
+        if (existing.courts + requestedCourts > maxCourts) {
+          toast(
+            `This session already has ${existing.courts} courts. You can only add ${maxCourts - existing.courts} more.`
+          );
+          return;
+        }
 
-      localStorage.setItem(`court-organiser-${id}`, org);
+        eventId = existing.id;
+        merged = true;
+
+        setEvents(old =>
+          old.map(e =>
+            e.id === existing.id
+              ? {
+                  ...e,
+                  courts: e.courts + requestedCourts,
+                  organiser_tokens: [
+                    ...(e.organiser_tokens || []),
+                    newOrganiserToken
+                  ]
+                }
+              : e
+          )
+        );
+
+      } else {
+        eventId = crypto.randomUUID();
+
+        const newEvent = {
+          id: eventId,
+          ...payload,
+          organiser_tokens: [newOrganiserToken],
+          bookings: []
+        };
+
+        setEvents(old => [...old, newEvent]);
+      }
+
+      localStorage.setItem(
+        organiserKey(eventId),
+        newOrganiserToken
+      );
+
+      setOrganiserToken(newOrganiserToken);
     }
+
+    setSelected(eventId);
+    history.replaceState(
+      {},
+      '',
+      `?event=${eventId}`
+    );
 
     setModal(false);
 
-    setForm({
-      ...form,
-      location: '',
+    setForm(old => ({
+      ...old,
+      location: 'Alfreton',
+      courts: '2',
       creator_name: ''
-    });
+    }));
 
-    toast('Event created. Save the organiser link somewhere safe.');
+    if (merged) {
+      toast('Event updated — your courts have been added to the existing session. Save your organiser token.');
+    } else {
+      toast('Event created. Save your organiser token somewhere safe.');
+    }
   }
 
   async function addBooking(ev) {
@@ -357,6 +446,7 @@ function App() {
 
       const bookingId = data.booking_id;
       localStorage.setItem(tokenKey(bookingId), token);
+
     } else {
       const b = {
         id: crypto.randomUUID(),
@@ -387,7 +477,7 @@ function App() {
     const own = localStorage.getItem(tokenKey(b.id));
 
     const savedOrganiser =
-      localStorage.getItem(`court-organiser-${active.id}`) ||
+      localStorage.getItem(organiserKey(active.id)) ||
       organiserToken;
 
     const isOrganiser = !!savedOrganiser;
@@ -416,6 +506,7 @@ function App() {
         toast(error.message);
         return;
       }
+
     } else {
       setEvents(old =>
         old.map(e =>
@@ -461,15 +552,20 @@ function App() {
         toast('That organiser token is not valid.');
         return;
       }
-    } else if (t !== active.organiser_token) {
-      toast('That organiser token is not valid.');
-      return;
+
+    } else {
+      const tokens = active.organiser_tokens || [];
+
+      if (!tokens.includes(t)) {
+        toast('That organiser token is not valid.');
+        return;
+      }
     }
 
     setOrganiserToken(t);
 
     localStorage.setItem(
-      `court-organiser-${active.id}`,
+      organiserKey(active.id),
       t
     );
 
@@ -489,6 +585,7 @@ function App() {
               className="back-link"
               onClick={() => {
                 setSelected(null);
+                setOrganiserToken('');
                 history.replaceState({}, '', location.pathname);
               }}
             >
@@ -555,7 +652,7 @@ function App() {
               </div>
             </div>
 
-                        <section className="panel join-panel">
+            <section className="panel join-panel">
               <h2>Save your spot.</h2>
 
               <form onSubmit={addBooking}>
@@ -654,7 +751,7 @@ function App() {
                       </div>
 
                       {(localStorage.getItem(tokenKey(b.id)) ||
-                        localStorage.getItem(`court-organiser-${active.id}`) ||
+                        localStorage.getItem(organiserKey(active.id)) ||
                         organiserToken) && (
                         <button
                           className="remove-button"
@@ -681,6 +778,15 @@ function App() {
               <p>
                 Share this link in your WhatsApp group so everyone can join.
               </p>
+            </div>
+
+            <div className="organiser-footer">
+              <button
+                className="secondary-button"
+                onClick={claimOrganiser}
+              >
+                Organiser? Manage this event
+              </button>
             </div>
 
           </section>
@@ -856,21 +962,27 @@ function App() {
 
               <label>
                 Location
-                <input
+                <select
                   value={form.location}
-                  onChange={e =>
-                    setForm({ ...form, location: e.target.value })
-                  }
-                  placeholder="Venue or meeting point"
+                  onChange={e => changeLocation(e.target.value)}
                   required
-                  maxLength="120"
-                />
+                >
+                  <option value="">Choose a location</option>
+                  {Object.entries(LOCATIONS).map(([name]) => (
+                    <option value={name} key={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
               </label>
 
               <label>Number of courts</label>
 
               <div className="court-options">
-                {[1, 2, 3, 4].map(n => (
+                {Array.from(
+                  { length: LOCATIONS[form.location] || 0 },
+                  (_, i) => i + 1
+                ).map(n => (
                   <button
                     type="button"
                     key={n}
