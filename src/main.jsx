@@ -481,23 +481,6 @@ function App() {
   return (
     <div className="app-shell">
 
-      {active && (
-        <header className="topbar">
-          <button
-            className="brand"
-            onClick={() => {
-              setSelected(null);
-              history.replaceState({}, '', location.pathname);
-            }}
-          >
-            <span className="brand-mark">C</span>
-            <span>
-              court<span className="brand-light">club</span>
-            </span>
-          </button>
-        </header>
-      )}
-
       <main>
         {active ? (
           <section className="event-view">
@@ -575,7 +558,6 @@ function App() {
             <section className="panel">
               <div className="section-head">
                 <div>
-                  <div className="eyebrow">THE LINE-UP</div>
                   <h2>Who's playing?</h2>
                 </div>
 
@@ -633,7 +615,6 @@ function App() {
             </section>
 
             <section className="panel join-panel">
-              <div className="eyebrow">JOIN THE GAME</div>
               <h2>Save your spot.</h2>
 
               <form onSubmit={addBooking}>
