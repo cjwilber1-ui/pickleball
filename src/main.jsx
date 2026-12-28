@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { createClient } from '@supabase/supabase-js';
 import {
   CalendarDays, Clock3, MapPin, Plus, Users, ArrowLeft,
-  Share2, X, Check, Copy
+  Share2, X, Check, Copy, ShieldCheck
 } from 'lucide-react';
 import './style.css';
 
@@ -119,7 +119,9 @@ function App() {
   const [events, setEvents] = useState(demo);
   const [selected, setSelected] = useState(null);
   const [modal, setModal] = useState(false);
+  const [createdEvent, setCreatedEvent] = useState(null);
   const [loading, setLoading] = useState(!!supabase);
+  const [creating, setCreating] = useState(false);
   const [notice, setNotice] = useState('');
 
   const [filter] = useState('upcoming');
@@ -230,6 +232,32 @@ function App() {
     setTimeout(() => setNotice(''), 3500);
   }
 
+  async function copyOrganiserToken() {
+    if (!createdEvent?.token) return;
+
+    try {
+      await navigator.clipboard.writeText(createdEvent.token);
+      toast('Organiser token copied.');
+    } catch {
+      toast('Please select and copy the token manually.');
+    }
+  }
+
+  function continueToCreatedEvent() {
+    if (!createdEvent) return;
+
+    const eventId = createdEvent.eventId;
+
+    setCreatedEvent(null);
+    setSelected(eventId);
+
+    history.replaceState(
+      {},
+      '',
+      `?event=${eventId}`
+    );
+  }
+
   function share(e) {
     const link =
       `${location.origin}${location.pathname}?event=${e.id}`;
@@ -252,6 +280,8 @@ function App() {
 
   async function createEvent(ev) {
     ev.preventDefault();
+
+    if (creating) return;
 
     if (mins(form.end_time) <= mins(form.start_time)) {
       toast('End time must be after start time.');
@@ -288,111 +318,121 @@ function App() {
       creator_name: form.creator_name.trim()
     };
 
+    setCreating(true);
+
     let merged = false;
     let eventId;
     let newOrganiserToken;
 
-    if (supabase) {
-      const { data, error } = await supabase.rpc(
-        'create_event',
-        payload
-      );
+    try {
+      if (supabase) {
+        const { data, error } = await supabase.rpc(
+          'create_event',
+          payload
+        );
 
-      if (error) {
-        toast(error.message);
-        return;
-      }
-
-      eventId = data.event_id;
-      newOrganiserToken = data.organiser_token;
-      merged = !!data.merged;
-
-      localStorage.setItem(
-        organiserKey(eventId),
-        newOrganiserToken
-      );
-
-      setOrganiserToken(newOrganiserToken);
-
-      await loadEvents();
-
-    } else {
-      const existing = events.find(e =>
-        e.event_date === payload.event_date &&
-        e.start_time.slice(0, 5) === payload.start_time &&
-        e.end_time.slice(0, 5) === payload.end_time &&
-        e.location.toLowerCase() === payload.location.toLowerCase()
-      );
-
-      newOrganiserToken = crypto.randomUUID();
-
-      if (existing) {
-        if (existing.courts + requestedCourts > maxCourts) {
-          toast(
-            `This session already has ${existing.courts} courts. You can only add ${maxCourts - existing.courts} more.`
-          );
+        if (error) {
+          toast(error.message);
           return;
         }
 
-        eventId = existing.id;
-        merged = true;
+        eventId = data.event_id;
+        newOrganiserToken = data.organiser_token;
+        merged = !!data.merged;
 
-        setEvents(old =>
-          old.map(e =>
-            e.id === existing.id
-              ? {
-                  ...e,
-                  courts: e.courts + requestedCourts,
-                  organiser_tokens: [
-                    ...(e.organiser_tokens || []),
-                    newOrganiserToken
-                  ]
-                }
-              : e
-          )
+        if (!eventId || !newOrganiserToken) {
+          toast('The event was created, but the organiser token was not returned. Please contact the app administrator.');
+          return;
+        }
+
+        localStorage.setItem(
+          organiserKey(eventId),
+          newOrganiserToken
         );
 
+        setOrganiserToken(newOrganiserToken);
+
+        await loadEvents();
+
       } else {
-        eventId = crypto.randomUUID();
+        const existing = events.find(e =>
+          e.event_date === payload.event_date &&
+          e.start_time.slice(0, 5) === payload.start_time &&
+          e.end_time.slice(0, 5) === payload.end_time &&
+          e.location.toLowerCase() === payload.location.toLowerCase()
+        );
 
-        const newEvent = {
-          id: eventId,
-          ...payload,
-          organiser_tokens: [newOrganiserToken],
-          bookings: []
-        };
+        newOrganiserToken = crypto.randomUUID();
 
-        setEvents(old => [...old, newEvent]);
+        if (existing) {
+          if (existing.courts + requestedCourts > maxCourts) {
+            toast(
+              `This session already has ${existing.courts} courts. You can only add ${maxCourts - existing.courts} more.`
+            );
+            return;
+          }
+
+          eventId = existing.id;
+          merged = true;
+
+          setEvents(old =>
+            old.map(e =>
+              e.id === existing.id
+                ? {
+                    ...e,
+                    courts: e.courts + requestedCourts,
+                    organiser_tokens: [
+                      ...(e.organiser_tokens || []),
+                      newOrganiserToken
+                    ]
+                  }
+                : e
+            )
+          );
+
+        } else {
+          eventId = crypto.randomUUID();
+
+          const newEvent = {
+            id: eventId,
+            ...payload,
+            organiser_tokens: [newOrganiserToken],
+            bookings: []
+          };
+
+          setEvents(old => [...old, newEvent]);
+        }
+
+        localStorage.setItem(
+          organiserKey(eventId),
+          newOrganiserToken
+        );
+
+        setOrganiserToken(newOrganiserToken);
       }
 
-      localStorage.setItem(
-        organiserKey(eventId),
-        newOrganiserToken
-      );
+      setModal(false);
 
-      setOrganiserToken(newOrganiserToken);
-    }
+      setForm(old => ({
+        ...old,
+        location: 'Alfreton',
+        courts: '2',
+        creator_name: ''
+      }));
 
-    setSelected(eventId);
-    history.replaceState(
-      {},
-      '',
-      `?event=${eventId}`
-    );
+      setCreatedEvent({
+        eventId,
+        token: newOrganiserToken,
+        merged,
+        courts: requestedCourts,
+        location: payload.location,
+        date: payload.event_date,
+        startTime: payload.start_time,
+        endTime: payload.end_time
+      });
 
-    setModal(false);
-
-    setForm(old => ({
-      ...old,
-      location: 'Alfreton',
-      courts: '2',
-      creator_name: ''
-    }));
-
-    if (merged) {
-      toast('Event updated — your courts have been added to the existing session. Save your organiser token.');
-    } else {
-      toast('Event created. Save your organiser token somewhere safe.');
+    } finally {
+      setCreating(false);
     }
   }
 
@@ -545,7 +585,7 @@ function App() {
     if (supabase) {
       const { data, error } = await supabase.rpc('verify_organiser', {
         p_event_id: active.id,
-        p_token: t
+        p_token: t.trim()
       });
 
       if (error || !data) {
@@ -556,17 +596,17 @@ function App() {
     } else {
       const tokens = active.organiser_tokens || [];
 
-      if (!tokens.includes(t)) {
+      if (!tokens.includes(t.trim())) {
         toast('That organiser token is not valid.');
         return;
       }
     }
 
-    setOrganiserToken(t);
+    setOrganiserToken(t.trim());
 
     localStorage.setItem(
       organiserKey(active.id),
-      t
+      t.trim()
     );
 
     toast('Organiser controls enabled.');
@@ -818,6 +858,9 @@ function App() {
                       key={e.id}
                       onClick={() => {
                         setSelected(e.id);
+                        setOrganiserToken(
+                          localStorage.getItem(organiserKey(e.id)) || ''
+                        );
                         history.replaceState({}, '', `?event=${e.id}`);
                       }}
                     >
@@ -890,7 +933,7 @@ function App() {
         <div
           className="modal-backdrop"
           onMouseDown={e => {
-            if (e.target === e.currentTarget) setModal(false);
+            if (e.target === e.currentTarget && !creating) setModal(false);
           }}
         >
           <div className="modal">
@@ -901,7 +944,8 @@ function App() {
 
               <button
                 className="icon-button"
-                onClick={() => setModal(false)}
+                onClick={() => !creating && setModal(false)}
+                disabled={creating}
               >
                 <X/>
               </button>
@@ -1006,11 +1050,83 @@ function App() {
                 </span>
               </div>
 
-              <button className="primary-button submit-button" type="submit">
-                Create event
-                <ArrowLeft className="arrow-flip" size={17}/>
+              <button
+                className="primary-button submit-button"
+                type="submit"
+                disabled={creating}
+              >
+                {creating ? 'Creating event…' : 'Create event'}
+                {!creating && <ArrowLeft className="arrow-flip" size={17}/>}
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {createdEvent && (
+        <div className="modal-backdrop organiser-token-backdrop">
+          <div className="modal organiser-token-modal">
+            <div className="modal-head">
+              <div>
+                <div className="eyebrow">
+                  {createdEvent.merged ? 'SESSION UPDATED' : 'SUCCESS'}
+                </div>
+                <h2>
+                  {createdEvent.merged
+                    ? 'Courts added successfully'
+                    : 'Event created successfully'}
+                </h2>
+              </div>
+
+              <div className="success-icon">
+                <ShieldCheck size={26}/>
+              </div>
+            </div>
+
+            <p>
+              {createdEvent.merged
+                ? `Your ${createdEvent.courts} additional court${createdEvent.courts === 1 ? '' : 's'} have been added to the existing ${createdEvent.location} session.`
+                : `Your ${createdEvent.location} session is ready to go.`}
+            </p>
+
+            <div className="token-heading">
+              <strong>Your private organiser token</strong>
+              <span>Keep this safe — you'll need it to manage the event.</span>
+            </div>
+
+            <div className="organiser-token-value">
+              <code>{createdEvent.token}</code>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={copyOrganiserToken}
+                title="Copy organiser token"
+              >
+                <Copy size={18}/>
+              </button>
+            </div>
+
+            <div className="token-warning">
+              <ShieldCheck size={18}/>
+              <span>
+                Anyone with this token can manage the event and remove bookings.
+                It is stored as a secure hash in the database, so it cannot be
+                retrieved if you lose it.
+              </span>
+            </div>
+
+            <button
+              className="primary-button submit-button"
+              onClick={continueToCreatedEvent}
+            >
+              Continue to event
+              <ArrowLeft className="arrow-flip" size={17}/>
+            </button>
+
+            <p className="token-reminder">
+              We recommend copying this token and saving it somewhere safe
+              before continuing.
+            </p>
           </div>
         </div>
       )}
