@@ -525,7 +525,7 @@ function App() {
 
             <div className="capacity-grid">
               <div className="capacity-card">
-                <span>FIRST HALF</span>
+                <span>First half</span>
                 <strong>
                   {counts(active).cap - counts(active).first}
                   <small> spaces left</small>
@@ -540,7 +540,7 @@ function App() {
               </div>
 
               <div className="capacity-card">
-                <span>SECOND HALF</span>
+                <span>Second half</span>
                 <strong>
                   {counts(active).cap - counts(active).second}
                   <small> spaces left</small>
