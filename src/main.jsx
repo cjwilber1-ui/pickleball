@@ -561,39 +561,24 @@ function App() {
   }
 
   async function removeBooking(b) {
-    const own = localStorage.getItem(tokenKey(b.id));
-
-    const savedOrganiser =
-      localStorage.getItem(organiserKey(active.id)) ||
-      organiserToken;
-
-    const hasOrganiserAccess = organiserMode && !!savedOrganiser;
-
-    if (!own && !hasOrganiserAccess) {
-      toast(
-        'Only the person who booked this place or the event organiser can remove it.'
-      );
-      return;
-    }
-
-    const reason =
-      hasOrganiserAccess && !own
-        ? 'Removed by event organiser'
-        : 'Self-cancelled';
-
+    const confirmed = window.confirm(
+      `Are you sure you want to remove ${b.player_name} from this session?`
+    );
+  
+    if (!confirmed) return;
+  
     if (supabase) {
       const { error } = await supabase.rpc('remove_booking', {
         p_booking_id: b.id,
-        p_cancel_token: own || null,
-        p_organiser_token: hasOrganiserAccess ? savedOrganiser : null,
-        p_reason: reason
+        p_cancel_token: null,
+        p_organiser_token: null,
+        p_reason: 'Public removal'
       });
-
+  
       if (error) {
         toast(error.message);
         return;
       }
-
     } else {
       setEvents(old =>
         old.map(e =>
@@ -605,23 +590,23 @@ function App() {
             : e
         )
       );
-
+  
       setAudit(old => [
         {
           person: b.player_name,
-          by: hasOrganiserAccess ? 'Event organiser' : 'Booking holder',
-          reason,
+          by: 'Public',
+          reason: 'Public removal',
           at: new Date().toLocaleString()
         },
         ...old
       ]);
     }
-
+  
     localStorage.removeItem(tokenKey(b.id));
-
+  
     toast(`${b.player_name} removed.`);
-
-    if (supabase) loadEvents();
+  
+    if (supabase) await loadEvents();
   }
 
   // Cancel the entire event, retaining its database history.
@@ -955,9 +940,6 @@ function App() {
               ) : (
                 <div className="player-list">
                   {active.bookings.map(b => {
-                    const canRemove =
-                      organiserMode ||
-                      !!localStorage.getItem(tokenKey(b.id));
 
                     return (
                       <div className="player-row" key={b.id}>
@@ -977,21 +959,16 @@ function App() {
                         </div>
 
                         {canRemove && (
-                          <button
-                            type="button"
-                            className={organiserMode ? 'remove-button organiser-remove-button' : 'remove-button'}
-                            onClick={() => requestRemoveBooking(b)}
-                            title={organiserMode ? 'Remove this player' : 'Cancel your booking'}
-                          >
-                            {organiserMode ? (
-                              <>
-                                <X size={15}/>
-                                <span>Remove</span>
-                              </>
-                            ) : (
-                              <X size={16}/>
-                            )}
-                          </button>
+                            <button
+  type="button"
+  className="remove-button organiser-remove-button"
+  onClick={() => removeBooking(b)}
+  title="Remove this player"
+  aria-label={`Remove ${b.player_name}`}
+>
+  <X size={15}/>
+  <span>Remove</span>
+</button>
                         )}
                       </div>
                     );
