@@ -555,66 +555,7 @@ function App() {
               </div>
             </div>
 
-            <section className="panel">
-              <div className="section-head">
-                <div>
-                  <h2>Who's playing?</h2>
-                </div>
-
-                <span className="count-pill">
-                  {active.bookings.length} booked
-                </span>
-              </div>
-
-              {active.bookings.length === 0 ? (
-                <div className="empty-lineup">
-                  No players yet. Be the first to join.
-                </div>
-              ) : (
-                <div className="player-list">
-                  {active.bookings.map(b => (
-                    <div className="player-row" key={b.id}>
-                      <div className="avatar">
-                        {b.player_name.trim().slice(0, 1).toUpperCase()}
-                      </div>
-
-                      <div className="player-info">
-                        <strong>{b.player_name}</strong>
-                        <span>
-                          {b.slot === 'full'
-                            ? 'Entire session'
-                            : b.slot === 'first'
-                              ? 'First half'
-                              : 'Second half'}
-                        </span>
-                      </div>
-
-                      {(localStorage.getItem(tokenKey(b.id)) ||
-                        localStorage.getItem(`court-organiser-${active.id}`) ||
-                        organiserToken) && (
-                        <button
-                          className="remove-button"
-                          onClick={() => removeBooking(b)}
-                          title="Remove booking"
-                        >
-                          <X size={16}/>
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              <button
-                className="text-button"
-                onClick={claimOrganiser}
-              >
-                <ShieldCheck size={15}/>
-                Event organiser? Unlock management
-              </button>
-            </section>
-
-            <section className="panel join-panel">
+                        <section className="panel join-panel">
               <h2>Save your spot.</h2>
 
               <form onSubmit={addBooking}>
@@ -676,6 +617,57 @@ function App() {
                   <Plus size={18}/> Add me to the list
                 </button>
               </form>
+            </section>
+
+            <section className="panel">
+              <div className="section-head">
+                <div>
+                  <h2>Who's playing?</h2>
+                </div>
+
+                <span className="count-pill">
+                  {active.bookings.length} booked
+                </span>
+              </div>
+
+              {active.bookings.length === 0 ? (
+                <div className="empty-lineup">
+                  No players yet. Be the first to join.
+                </div>
+              ) : (
+                <div className="player-list">
+                  {active.bookings.map(b => (
+                    <div className="player-row" key={b.id}>
+                      <div className="avatar">
+                        {b.player_name.trim().slice(0, 1).toUpperCase()}
+                      </div>
+
+                      <div className="player-info">
+                        <strong>{b.player_name}</strong>
+                        <span>
+                          {b.slot === 'full'
+                            ? 'Entire session'
+                            : b.slot === 'first'
+                              ? 'First half'
+                              : 'Second half'}
+                        </span>
+                      </div>
+
+                      {(localStorage.getItem(tokenKey(b.id)) ||
+                        localStorage.getItem(`court-organiser-${active.id}`) ||
+                        organiserToken) && (
+                        <button
+                          className="remove-button"
+                          onClick={() => removeBooking(b)}
+                          title="Remove booking"
+                        >
+                          <X size={16}/>
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </section>
 
             <div className="share-footer">
@@ -917,12 +909,6 @@ function App() {
           <Check size={16}/>{notice}
         </div>
       )}
-
-      <div className="demo-banner">
-        {supabase
-          ? 'CONNECTED TO SHARED DATABASE'
-          : 'PREVIEW MODE · Add Supabase keys to enable shared live bookings'}
-      </div>
 
     </div>
   );
