@@ -1329,6 +1329,31 @@ function App() {
             </div>
 
             <form onSubmit={createEvent}>
+
+  <div
+    className="capacity-note"
+    style={{ alignItems: 'flex-start' }}
+  >
+    <CalendarDays
+      size={20}
+      style={{ flexShrink: 0 }}
+    />
+
+    <div style={{ lineHeight: 1.5 }}>
+      <strong>Book your courts first</strong>
+
+      <p style={{ margin: '4px 0 0' }}>
+        Court Club does not book courts. Please book your
+        courts through the Places Leisure app before
+        creating an event here.
+      </p>
+
+      <p style={{ margin: '8px 0 0' }}>
+        This website is only for letting the wider group
+        know what has been booked and when.
+      </p>
+    </div>
+  </div>
               <label>
                 Your name
                 <input
