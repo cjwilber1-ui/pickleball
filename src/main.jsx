@@ -401,7 +401,7 @@ function downloadCalendar(details) {
 
 // A native dialog supplies modal focus handling and an accessible backdrop.
 // CSS positions it as a content-height, full-width bottom sheet.
-function BottomSheet({ title, busy = false, onClose, children }) {
+function BottomSheet({ title, busy = false, onClose, children, extraClass = '' }) {
   const ref = useRef(null);
   useLayoutEffect(() => {
     const dialog = ref.current;
@@ -417,7 +417,7 @@ function BottomSheet({ title, busy = false, onClose, children }) {
   return (
     <dialog
       ref={ref}
-      className="court-sheet"
+      className={`court-sheet ${extraClass}`}
       aria-labelledby="court-sheet-title"
       onCancel={e => { e.preventDefault(); if (!busy) onClose(); }}
       onClick={e => {
@@ -438,6 +438,88 @@ function BottomSheet({ title, busy = false, onClose, children }) {
     </dialog>
   );
 }
+
+const CREATE_STEPS = ['When?', 'What time?', 'Where?', 'How many courts?', "Who's organising?", 'Check your booking'];
+const CREATE_SUMMARY_STEP = 5;
+
+function initialCreateForm() {
+  return { event_date: '', start_time: '18:00', end_time: '20:00',
+    location: '', courts: '', creator_name: '', playing: true, playingSlot: 'full' };
+}
+
+function matchingCreateEvent(events, draft) {
+  if (!draft.event_date || !draft.location || !draft.start_time || !draft.end_time) return null;
+  return events.find(e => !eventHasEnded(e) && sameEventSchedule(e, draft)) || null;
+}
+
+function createCourtLimit(events, draft) {
+  return Math.max(0, (LOCATIONS[draft.location] || 0) - (matchingCreateEvent(events, draft)?.courts || 0));
+}
+
+function validTimeValue(value) {
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+}
+
+function validateCreateStep(step, draft, events) {
+  if (step === 0 && (!draft.event_date || draft.event_date < ukDateKey())) return 'Choose today or a future date.';
+  if (step === 1 && (!validTimeValue(draft.start_time) || !validTimeValue(draft.end_time) ||
+      mins(draft.end_time) <= mins(draft.start_time) || eventHasEnded(draft)))
+    return 'Choose a valid session time that has not already ended.';
+  if (step === 2 && !LOCATIONS[draft.location]) return 'Choose a location.';
+  if (step === 3 && (!Number.isInteger(Number(draft.courts)) || Number(draft.courts) < 1 ||
+      Number(draft.courts) > createCourtLimit(events, draft))) return 'Choose an available number of courts.';
+  if (step === 4) {
+    if (!draft.creator_name.trim() || draft.creator_name.trim().length > 50) return 'Enter your name (up to 50 characters).';
+    if (draft.playing && (!['full','first','second'].includes(draft.playingSlot) ||
+        (draft.playingSlot !== 'full' && duration(draft) < 120))) return 'Choose a valid playing time.';
+  }
+  return '';
+}
+
+function updateCreateDraft(draft, changes) {
+  const next = { ...draft, ...changes };
+  // Never silently select a venue or a different playing duration for the user.
+  if (next.playing && next.playingSlot !== 'full' && duration(next) < 120) next.playingSlot = '';
+  return next;
+}
+
+const playingSlotLabel = slot => slot === 'first' ? 'First half only' : slot === 'second' ? 'Second half only' : 'Full session';
+
+const CREATE_WIZARD_CSS = `
+  .create-wizard { height: 100%; overflow-y: auto; padding-bottom: calc(116px + env(safe-area-inset-bottom)); }
+  .create-wizard, .create-wizard button, .create-wizard input, .create-wizard label,
+  .create-wizard p, .create-wizard span, .create-wizard small, .create-wizard strong,
+  .create-wizard .eyebrow, .create-wizard .capacity-note,
+  .create-wizard-success button, .create-wizard-success p, .create-wizard-success span,
+  .create-wizard-success .eyebrow, .create-wizard-success code, .create-wizard-success small,
+  .create-wizard-success .token-heading span, .create-discard-copy, .create-discard-actions button, .create-success-calendar button,
+  .create-success-calendar span, .create-success-calendar p {
+    font-size: 16px;
+  }
+  .create-wizard button:disabled { opacity: .55; cursor: not-allowed; transform: none; }
+  .create-wizard .wizard-header { display:grid; grid-template-columns:40px 1fr 40px; align-items:center; gap:12px; margin-bottom:16px; }
+  .create-wizard .wizard-counter { text-align:center; font-weight:700; color:#52665a; }
+  .create-wizard .wizard-progress { display:flex; gap:5px; margin-bottom:22px; }
+  .create-wizard .wizard-progress > i { flex:1; height:5px; border-radius:8px; background:#dfe8e0; }
+  .create-wizard .wizard-progress > i.done { background:#1c5a40; }
+  .create-wizard .wizard-heading { margin:0 0 6px; font-size:28px; }
+  .create-wizard .wizard-intro { color:#52665a; line-height:1.5; margin:0 0 18px; }
+  .create-wizard .wizard-venue-options { display:grid; gap:10px; }
+  .create-wizard .wizard-venue { min-height:58px; height:auto; display:flex; align-items:center; justify-content:space-between; text-align:left; padding:14px; }
+  .create-wizard .wizard-venue > span { display:flex; gap:10px; align-items:center; }
+  .create-wizard .wizard-check { display:flex; flex-direction:row; gap:10px; align-items:flex-start; font-weight:500; line-height:1.45; }
+  .create-wizard .wizard-check input { width:20px; height:20px; min-width:20px; margin:2px 0 0; accent-color:#1c5a40; }
+  .create-wizard .wizard-summary { display:grid; gap:0; border-top:1px solid #e3e9e3; }
+  .create-wizard .wizard-summary-row { display:grid; grid-template-columns:20px minmax(0,1fr) auto; gap:12px; align-items:center; padding:14px 0; border-bottom:1px solid #e3e9e3; }
+  .create-wizard .wizard-summary-row > div { display:grid; gap:4px; overflow-wrap:anywhere; }
+  .create-wizard .wizard-summary-row > svg { color:#1c5a40; }
+  .create-wizard .wizard-summary-row .secondary-button { min-height:44px; padding:8px 12px; }
+  .create-wizard .wizard-actions { position:fixed; bottom:0; left:0; right:0; background:white; padding:14px 20px calc(14px + env(safe-area-inset-bottom)); border-top:1px solid #e4e9e5; z-index:2; }
+  .create-wizard .wizard-actions > button { width:100%; min-height:54px; }
+  .create-wizard .wizard-error { color:#a53636; line-height:1.4; font-weight:600; margin:0; }
+  .create-wizard-success { padding-bottom:calc(120px + env(safe-area-inset-bottom)); }
+  .create-wizard-success .wizard-calendar { width:100%; justify-content:center; min-height:48px; margin-top:12px; }
+`;
 
 function App() {
   const [events, setEvents] = useState(supabase ? [] : demo);
@@ -471,14 +553,21 @@ function App() {
 
   const [filter] = useState('upcoming');
 
-  const [form, setForm] = useState({
-    event_date: futureDate(3),
-    start_time: '18:00',
-    end_time: '20:00',
-    location: 'Alfreton',
-    courts: '2',
-    creator_name: ''
-  });
+  const [form, setForm] = useState(initialCreateForm);
+  const [createPosition, setCreatePosition] = useState({ step: 0, editing: false });
+  const [editDraft, setEditDraft] = useState(null);
+  const [createError, setCreateError] = useState('');
+  const [placesConfirmed, setPlacesConfirmed] = useState(false);
+  const wizardIdRef = useRef(null);
+  const creatingRef = useRef(false);
+  const successTransitionRef = useRef(null);
+  const wizardBackPendingRef = useRef(false);
+  const formRef = useRef(form);
+  formRef.current = form;
+
+  const summaryMatch = matchingCreateEvent(events, form);
+  const summaryMatchKey = `${summaryMatch?.id || ''}:${summaryMatch?.courts || 0}`;
+  useEffect(() => { setPlacesConfirmed(false); }, [summaryMatchKey]);
 
   const [join, setJoin] = useState({
     name: '',
@@ -504,26 +593,56 @@ function App() {
       window.history.pushState({ bookingView: 'event' }, '', originalUrl);
     } else if (reference) {
       window.history.replaceState({ bookingView: 'event' }, '', window.location.href);
-    } else if (previousView === 'create') {
-      // A reload in the create overlay must keep its overview history entry.
-      setModal(true);
-    } else {
+    } else if (previousView !== 'create' && previousView !== 'create-success') {
       window.history.replaceState({ bookingView: 'overview' }, '', '/');
     }
 
     function handlePopState() {
+      wizardBackPendingRef.current = false;
       const reference = eventReferenceFromUrl();
+      const h = window.history.state;
       setSelected(reference);
       setOrganiserToken('');
       setVerifiedOrganiserEventId(null);
       setContributionCourts(0);
-      setModal(!reference && window.history.state?.bookingView === 'create');
-      setCreatedEvent(null);
       setSheet(null);
       setKeyInput('');
+      if (successTransitionRef.current) {
+        const receipt = successTransitionRef.current;
+        successTransitionRef.current = null;
+        window.history.pushState({ bookingView: 'create-success' }, '', '/');
+        setSelected(null);
+        setModal(false);
+        setCreatedEvent(receipt);
+        return;
+      }
+      setCreatedEvent(null);
+      if (!reference && h?.bookingView === 'create' && h.flowId &&
+          h.flowId === wizardIdRef.current) {
+        setModal(true);
+        setCreatePosition({ step: h.step, editing: !!h.editing });
+        setCreateError('');
+        if (!h.editing) setEditDraft(null);
+        else setEditDraft(old => old || { ...formRef.current });
+      } else {
+        setModal(false);
+        if (!creatingRef.current) {
+          wizardIdRef.current = null;
+          setEditDraft(null);
+          setPlacesConfirmed(false);
+        }
+        if (!reference && (h?.bookingView === 'create' || h?.bookingView === 'create-success')) {
+          window.history.replaceState({ bookingView: 'overview' }, '', '/');
+        }
+      }
     }
 
     window.addEventListener('popstate', handlePopState);
+    // A hard reload cannot restore an unfinished in-memory draft. Remove its
+    // history entries and return to the overview rather than show a blank step.
+    if (!reference && (previousView === 'create' || previousView === 'create-success')) {
+      window.history.go(-Math.max(1, Number(window.history.state?.depth) || 1));
+    }
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
@@ -761,19 +880,121 @@ function App() {
   }
 
   function openCreateOverlay() {
-    if (creating || createdEvent || window.history.state?.bookingView === 'create') return;
-    // A separate history entry allows Android's native Back gesture to
-    // close this overlay rather than leave the website.
-    window.history.pushState({ bookingView: 'create' }, '', window.location.href);
+    if (creatingRef.current || createdEvent || modal || successTransitionRef.current) return;
+    const flowId = crypto.randomUUID();
+    wizardIdRef.current = flowId;
+    wizardBackPendingRef.current = false;
+    setForm(initialCreateForm());
+    setCreatePosition({ step: 0, editing: false });
+    setEditDraft(null);
+    setCreateError('');
+    setPlacesConfirmed(false);
+    window.history.pushState({ bookingView: 'create', flowId, depth: 1, step: 0, editing: false }, '', window.location.href);
     setModal(true);
   }
 
+  function navigateCreateStep(step, editing = false, replace = false) {
+    if (wizardBackPendingRef.current) return;
+    const current = window.history.state;
+    if (current?.bookingView !== 'create' || current.flowId !== wizardIdRef.current) return;
+    const next = { bookingView: 'create', flowId: current.flowId,
+      depth: replace ? current.depth : current.depth + 1, step, editing };
+    if (replace) window.history.replaceState(next, '', window.location.href);
+    else window.history.pushState(next, '', window.location.href);
+    setCreatePosition({ step, editing });
+    setCreateError('');
+  }
+
+  function discardCreateFlow() {
+    if (creatingRef.current) return;
+    const h = window.history.state;
+    wizardIdRef.current = null;
+    setSheet(null);
+    setModal(false);
+    setEditDraft(null);
+    setForm(initialCreateForm());
+    setPlacesConfirmed(false);
+    setCreateError('');
+    if (h?.bookingView === 'create') window.history.go(-Math.max(1, Number(h.depth) || 1));
+  }
+
+  function wizardBack() {
+    if (creatingRef.current || wizardBackPendingRef.current) return;
+    wizardBackPendingRef.current = true;
+    window.history.back();
+  }
+
   function closeCreateOverlay() {
-    if (creating) return;
-    if (window.history.state?.bookingView === 'create') {
-      window.history.back();
+    if (creatingRef.current || wizardBackPendingRef.current) return;
+    if (createPosition.editing) {
+      wizardBack();
+      return;
+    }
+    if (JSON.stringify(form) !== JSON.stringify(initialCreateForm()) || createPosition.step > 0) {
+      openSheet({ type: 'discard-create' });
+    } else discardCreateFlow();
+  }
+
+  function startSummaryEdit(step) {
+    if (creatingRef.current) return;
+    setEditDraft({ ...form });
+    navigateCreateStep(step, true);
+  }
+
+  function changeCreateDraft(changes) {
+    const setter = createPosition.editing ? setEditDraft : setForm;
+    setter(old => updateCreateDraft(old || form, changes));
+    setCreateError('');
+    if (!createPosition.editing) setPlacesConfirmed(false);
+  }
+
+  function submitCreateStep(ev) {
+    ev.preventDefault();
+    if (creatingRef.current || wizardBackPendingRef.current) return;
+    const { step, editing } = createPosition;
+    if (step === CREATE_SUMMARY_STEP && !editing) {
+      createEvent(ev);
+      return;
+    }
+    const draft = editing ? editDraft || form : form;
+    const error = validateCreateStep(step, draft, events);
+    if (error) { setCreateError(error); return; }
+
+    if (editing) {
+      // Edits are transactional: only commit after reviewing dependent fields.
+      for (const dependent of [0, 1, 2, 3, 4]) {
+        const reason = validateCreateStep(dependent, draft, events);
+        if (reason) {
+          navigateCreateStep(dependent, true, true);
+          setCreateError(reason);
+          return;
+        }
+      }
+      setForm({ ...draft });
+      if (JSON.stringify(draft) !== JSON.stringify(form)) setPlacesConfirmed(false);
+      setEditDraft(null);
+      wizardBack();
     } else {
-      setModal(false);
+      navigateCreateStep(step + 1);
+    }
+  }
+
+  function completeCreation(receipt) {
+    const h = window.history.state;
+    setModal(false);
+    setEditDraft(null);
+    setForm(initialCreateForm());
+    setPlacesConfirmed(false);
+    setCreateError('');
+    wizardIdRef.current = null;
+    // Collapse intermediate wizard history entries BEFORE opening the success screen.
+    // This makes Back from the new event return straight to the overview.
+    if (h?.bookingView === 'create') {
+      successTransitionRef.current = receipt;
+      window.history.go(-Math.max(1, Number(h.depth) || 1));
+    } else {
+      window.history.pushState({ bookingView: 'create-success' }, '', '/');
+      setCreatedEvent(receipt);
     }
   }
 
@@ -781,8 +1002,7 @@ function App() {
     if (!createdEvent) return;
     const eventId = createdEvent.eventId;
     setCreatedEvent(null);
-    // Replace the create entry with the new event. Back returns directly
-    // to the overview instead of reopening the completed create form.
+    setSheet(null);
     openEvent(eventId);
   }
 
@@ -793,7 +1013,7 @@ function App() {
     const event = events.find(e => e.id === eventId);
     const path = eventPath(event || { id: eventId });
     setSelected(eventId);
-    if (window.history.state?.bookingView === 'create') {
+    if (['create', 'create-success'].includes(window.history.state?.bookingView)) {
       window.history.replaceState({ bookingView: 'event' }, '', path);
     } else {
       window.history.pushState({ bookingView: 'event' }, '', path);
@@ -845,191 +1065,107 @@ function App() {
     }
   }
 
-  function changeLocation(value) {
-    const maxCourts = LOCATIONS[value];
-
-    setForm(old => ({
-      ...old,
-      location: value,
-      courts: String(
-        Math.min(Number(old.courts) || 1, maxCourts)
-      )
-    }));
-  }
-
   async function createEvent(ev) {
     ev.preventDefault();
-
-    if (creating) return;
-
-    if (mins(form.end_time) <= mins(form.start_time)) {
-      toast('End time must be after start time.');
-      return;
+    if (creatingRef.current) return;
+    if (!placesConfirmed) { setCreateError('Confirm that you have already booked the courts.'); return; }
+    for (let i = 0; i < CREATE_SUMMARY_STEP; i++) {
+      const reason = validateCreateStep(i, form, events);
+      if (reason) { setCreateError(reason + ' Use Edit to update the details.'); return; }
     }
-
-    if (!form.location || !LOCATIONS[form.location]) {
-      toast('Please select a valid location.');
-      return;
-    }
-
-    if (!form.creator_name.trim()) {
-      toast('Please enter your name.');
-      return;
-    }
-
-    const maxCourts = LOCATIONS[form.location];
-    const requestedCourts = Number(form.courts);
-
-    if (
-      requestedCourts < 1 ||
-      requestedCourts > maxCourts
-    ) {
-      toast(`You can select between 1 and ${maxCourts} ${pluralWord(maxCourts, 'court')} at ${form.location}.`);
-      return;
-    }
-
-    const payload = {
-      event_date: form.event_date,
-      start_time: form.start_time,
-      end_time: form.end_time,
-      location: form.location,
-      courts: requestedCourts,
-      creator_name: form.creator_name.trim()
-    };
-
-    if (eventHasEnded(payload)) {
-      toast('Choose a session that has not already ended.');
-      return;
-    }
-
+    const payload = { event_date: form.event_date, start_time: form.start_time,
+      end_time: form.end_time, location: form.location, courts: Number(form.courts),
+      creator_name: form.creator_name.trim() };
+    const match = matchingCreateEvent(events, form);
+    const requestedCourts = payload.courts;
+    const joinRequested = form.playing;
+    const slot = form.playingSlot;
+    const bookingToken = joinRequested ? crypto.randomUUID() : null;
+    creatingRef.current = true;
     setCreating(true);
-
-    let merged = false;
-    let eventId;
-    let newOrganiserToken;
-    let newOrganiserCode;
-
+    setCreateError('');
+    let receipt;
     try {
+      let merged = false, eventId, newOrganiserToken, newOrganiserCode, publicCode;
+      let bookingStatus = 'not_requested', bookingId = null;
       if (supabase) {
-        const { data, error } = await supabase.rpc(
-          'create_event_with_short_key',
-          payload
-        );
-
+        const { data, error } = await supabase.rpc('create_event_with_organiser_booking', {
+          p_event_date: payload.event_date, p_start_time: payload.start_time,
+          p_end_time: payload.end_time, p_location: payload.location, p_courts: requestedCourts,
+          p_creator_name: payload.creator_name, p_join_self: joinRequested,
+          p_slot: joinRequested ? slot : null, p_cancel_token: bookingToken,
+          p_expected_event_id: match?.id || null, p_expected_courts: match?.courts || 0
+        });
         if (error) {
-          toast(error.message);
+          setCreateError(error.message);
+          setPlacesConfirmed(false);
+          await loadEvents();
           return;
         }
-
-        eventId = data.event_id;
-        newOrganiserToken = data.organiser_token;
-        newOrganiserCode = data.organiser_code;
-        merged = !!data.merged;
-
+        eventId = data?.event_id;
+        newOrganiserToken = data?.organiser_token;
+        newOrganiserCode = data?.organiser_code;
+        publicCode = data?.public_code;
+        merged = !!data?.merged;
+        bookingStatus = data?.booking_status;
+        bookingId = data?.booking_id;
         if (!eventId || !newOrganiserToken || !newOrganiserCode) {
-          toast('The event was created, but the organiser key was not returned. Please contact the app administrator.');
+          setCreateError('The event may have been created, but its key was not returned. Refresh and check the list before retrying.');
+          setPlacesConfirmed(false);
           return;
         }
-
-        localStorage.setItem(
-          organiserKey(eventId),
-          newOrganiserToken
-        );
-
-        setOrganiserToken(newOrganiserToken);
-        setVerifiedOrganiserEventId(eventId);
-        setContributionCourts(requestedCourts);
-
-        await loadEvents();
-
       } else {
-        const existing = events.find(e =>
-          e.event_date === payload.event_date &&
-          e.start_time.slice(0, 5) === payload.start_time &&
-          e.end_time.slice(0, 5) === payload.end_time &&
-          e.location.toLowerCase() === payload.location.toLowerCase()
-        );
-
+        const existing = match;
+        merged = !!existing;
+        eventId = existing?.id || crypto.randomUUID();
+        publicCode = existing?.public_code || demoEventCode(events);
         newOrganiserCode = demoOrganiserCode(existing?.organiser_tokens || []);
         newOrganiserToken = newOrganiserCode;
-
-        if (existing) {
-          if (existing.courts + requestedCourts > maxCourts) {
-            toast(
-              `This session already has ${existing.courts} ${pluralWord(existing.courts, 'court')}. ${maxCourts - existing.courts > 0 ? `You can only add ${maxCourts - existing.courts} more ${pluralWord(maxCourts - existing.courts, 'court')}.` : 'No more courts can be added.'}`
-            );
-            return;
+        const updatedEvent = existing ? {
+          ...existing, courts: existing.courts + requestedCourts,
+          organiser_tokens: [...(existing.organiser_tokens || []), newOrganiserToken],
+          organiser_contributions: [...(existing.organiser_contributions || []),
+            { token: newOrganiserToken, courts: requestedCourts }]
+        } : {
+          id: eventId, public_code: publicCode, ...payload, organiser_tokens: [newOrganiserToken],
+          organiser_contributions: [{ token: newOrganiserToken, courts: requestedCourts }], bookings: []
+        };
+        if (joinRequested) {
+          const c = counts(updatedEvent);
+          if (updatedEvent.bookings.some(b => b.player_name.trim().toLowerCase() === payload.creator_name.toLowerCase())) {
+            bookingStatus = 'already_booked';
+          } else if ((slot !== 'second' && c.first >= c.cap) || (slot !== 'first' && c.second >= c.cap)) {
+            bookingStatus = 'full';
+          } else {
+            bookingId = crypto.randomUUID();
+            bookingStatus = 'booked';
+            updatedEvent.bookings = [...updatedEvent.bookings, { id: bookingId,
+              player_name: payload.creator_name, slot, cancel_token: bookingToken }];
           }
-
-          eventId = existing.id;
-          merged = true;
-
-          setEvents(old =>
-            old.map(e =>
-              e.id === existing.id
-                ? {
-                    ...e,
-                    courts: e.courts + requestedCourts,
-                    organiser_tokens: [
-                      ...(e.organiser_tokens || []),
-                      newOrganiserToken
-                    ],
-                    organiser_contributions: [
-                      ...(e.organiser_contributions || []),
-                      { token: newOrganiserToken, courts: requestedCourts }
-                    ]
-                  }
-                : e
-            )
-          );
-
-        } else {
-          eventId = crypto.randomUUID();
-
-          const newEvent = {
-            id: eventId,
-            public_code: demoEventCode(events),
-            ...payload,
-            organiser_tokens: [newOrganiserToken],
-            organiser_contributions: [{ token: newOrganiserToken, courts: requestedCourts }],
-            bookings: []
-          };
-
-          setEvents(old => [...old, newEvent]);
         }
-
-        localStorage.setItem(
-          organiserKey(eventId),
-          newOrganiserToken
-        );
-
-        setOrganiserToken(newOrganiserToken);
-        setVerifiedOrganiserEventId(eventId);
-        setContributionCourts(requestedCourts);
+        setEvents(old => existing ? old.map(e => e.id === eventId ? updatedEvent : e) : [...old, updatedEvent]);
       }
 
-      setModal(false);
-
-      setForm(old => ({
-        ...old,
-        location: 'Alfreton',
-        courts: '2',
-        creator_name: ''
-      }));
-
-      setCreatedEvent({
-        eventId,
-        token: newOrganiserCode,
-        merged,
-        courts: requestedCourts,
-        location: payload.location,
-        date: payload.event_date,
-        startTime: payload.start_time,
-        endTime: payload.end_time
-      });
-
+      // Prepare the receipt before any browser storage operation so the
+      // organiser can still copy their key if browser storage is blocked.
+      receipt = { eventId, token: newOrganiserCode, merged, courts: requestedCourts,
+        location: payload.location, date: payload.event_date, startTime: payload.start_time,
+        endTime: payload.end_time, bookingStatus, slot,
+        event: { id: eventId, public_code: publicCode, ...payload, courts: (match?.courts || 0) + requestedCourts } };
+      try {
+        localStorage.setItem(organiserKey(eventId), newOrganiserToken);
+        if (bookingStatus === 'booked' && bookingId) localStorage.setItem(tokenKey(bookingId), bookingToken);
+      } catch {
+        receipt.storageWarning = true;
+      }
+      if (supabase) await loadEvents();
+    } catch (error) {
+      setCreateError(error.message || 'Could not complete the event. Check the list before retrying.');
+      setPlacesConfirmed(false);
     } finally {
+      creatingRef.current = false;
       setCreating(false);
+      if (receipt) completeCreation(receipt);
     }
   }
 
@@ -1513,6 +1649,7 @@ function App() {
 
   return (
     <div className="app-shell">
+      <style>{CREATE_WIZARD_CSS}</style>
       <main>
         {active ? (
           <section className="event-view">
@@ -1750,10 +1887,20 @@ function App() {
                 <div className="organiser-active-copy">
                   <div className="organiserModeHeader">
                   <ShieldCheck size={20}/>
-                    <h2>Manage your event</h2>
+                    <h2>Organiser mode enabled</h2>
                     </div>
                     <span>You can remove players and manage your {contributionCourts} contributed {pluralWord(contributionCourts, 'court')}.</span>
                 </div>
+
+                <button
+                  type="button"
+                  className="organiser-exit-button"
+                  onClick={exitOrganiserMode}
+                >
+                  <LogOut size={15}/>
+                  Exit
+                </button>
+
                 <div style={{ display: 'grid', gap: 10, width: '100%' }}>
                   <button type="button" className="secondary-button"
                     style={{ width: '100%', justifyContent: 'center', minHeight: 54, opacity: editLockReason ? 0.6 : 1 }}
@@ -1938,7 +2085,7 @@ function App() {
           <button
             className="primary-button"
             onClick={openCreateOverlay}
-            disabled={creating || !!createdEvent}
+            disabled={creating || !!createdEvent || modal}
           >
             <Plus size={20}/>
             Create a new event
@@ -1946,161 +2093,198 @@ function App() {
         </div>
       )}
 
-      {modal && (
-        <div
-          className="modal-backdrop"
-          onMouseDown={e => {
+      {modal && (() => {
+        const { step, editing } = createPosition;
+        const draft = editing ? editDraft || form : form;
+        const matching = matchingCreateEvent(events, draft);
+        const limit = createCourtLimit(events, draft);
+        const draftCourtCount = Number(draft.courts) || 0;
+        const totalCourts = (matching?.courts || 0) + draftCourtCount;
+        const proposedCapacity = matching?.public_code === '5PRMAP' ? Math.min(16, totalCourts * 5) : totalCourts * 5;
+        const isSummary = step === CREATE_SUMMARY_STEP && !editing;
+        const invalid = isSummary
+          ? Array.from({ length: CREATE_SUMMARY_STEP }, (_, i) => validateCreateStep(i, draft, events)).find(Boolean)
+          : validateCreateStep(step, draft, events);
+        const showSlots = duration(draft) >= 120;
+        const summaryRows = [
+          { icon: CalendarDays, label: 'Date', value: draft.event_date ? fmtDate(draft.event_date) + ' ' + draft.event_date.slice(0, 4) : '', step: 0 },
+          { icon: Clock3, label: 'Time', value: `${draft.start_time} – ${draft.end_time}`, step: 1 },
+          { icon: MapPin, label: 'Location', value: draft.location, step: 2 },
+          { icon: Users, label: 'Your courts', value: `${draft.courts} ${pluralWord(draft.courts, 'court')}`, step: 3 },
+          { icon: ShieldCheck, label: 'Organiser', value: draft.creator_name,
+            detail: draft.playing ? `Playing · ${playingSlotLabel(draft.playingSlot)}` : 'Not playing', step: 4 }
+        ];
+        return (
+          <div className="modal-backdrop" onMouseDown={e => {
             if (e.target === e.currentTarget) closeCreateOverlay();
-          }}
-        >
-          <div className="modal">
-            <div className="modal-head">
-              <div>
-                <h2>Create an event</h2>
-              </div>
-
-              <button
-                className="icon-button"
-                onClick={closeCreateOverlay}
-                disabled={creating}
-              >
-                <X/>
-              </button>
-            </div>
-
-            <form onSubmit={createEvent}>
-            <div
-    className="capacity-note book-courts"
-  >
-    <div>
-    <CalendarDays
-      size={20}
-      style={{ flexShrink: 0 }}
-    />
-
-      <h2>Book your courts first</h2>
-
-    </div>
-
-      <p>
-        This does not book courts. Please book your courts through the Places Leisure app before creating an event here. This website is only for letting the wider group know what has been booked and when.
-      </p>
-    </div>
-
-              <label>
-                Your name
-                <input
-                  value={form.creator_name}
-                  onChange={e =>
-                    setForm({ ...form, creator_name: e.target.value })
-                  }
-                  placeholder="Who is organising?"
-                  required
-                />
-              </label>
-
-              <label>
-                Date
-                <input
-                  type="date"
-                  min={futureDate(0)}
-                  value={form.event_date}
-                  onChange={e =>
-                    setForm({ ...form, event_date: e.target.value })
-                  }
-                  required
-                />
-              </label>
-
-              <div className="form-row">
-                <label>
-                  From
-                  <input
-                    type="time"
-                    value={form.start_time}
-                    onChange={e =>
-                      setForm({ ...form, start_time: e.target.value })
-                    }
-                    required
-                  />
-                </label>
-
-                <label>
-                  Until
-                  <input
-                    type="time"
-                    value={form.end_time}
-                    onChange={e =>
-                      setForm({ ...form, end_time: e.target.value })
-                    }
-                    required
-                  />
-                </label>
-              </div>
-
-              <label>
-                Location
-                <select
-                  value={form.location}
-                  onChange={e => changeLocation(e.target.value)}
-                  required
-                >
-                  <option value="">Choose a location</option>
-                  {Object.entries(LOCATIONS).map(([name]) => (
-                    <option value={name} key={name}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label>Number of courts</label>
-
-              <div className="court-options">
-                {Array.from(
-                  { length: LOCATIONS[form.location] || 0 },
-                  (_, i) => i + 1
-                ).map(n => (
-                  <button
-                    type="button"
-                    key={n}
-                    className={
-                      Number(form.courts) === n
-                        ? 'court-option active'
-                        : 'court-option'
-                    }
-                    onClick={() =>
-                      setForm({ ...form, courts: String(n) })
-                    }
-                  >
-                    {n}
+          }}>
+            <div key={`${step}-${editing}`} className="modal create-wizard" role="dialog" aria-modal="true" aria-labelledby="create-wizard-heading">
+              <div className="wizard-header">
+                {step > 0 || editing ? (
+                  <button type="button" className="icon-button" onClick={wizardBack}
+                    disabled={creating} aria-label={editing ? 'Back to summary without saving' : 'Previous step'}>
+                    <ArrowLeft size={20}/>
                   </button>
-                ))}
+                ) : <span aria-hidden="true"/>}
+                <span className="wizard-counter">{editing ? '' : `Step ${step + 1} of ${CREATE_STEPS.length}`}</span>
+                <button type="button" className="icon-button" onClick={closeCreateOverlay} disabled={creating}
+                  aria-label={editing ? 'Discard changes and return to summary' : 'Close create event'}>
+                  <X/>
+                </button>
               </div>
+              {!editing && (
+                <div className="wizard-progress" aria-hidden="true">
+                  {CREATE_STEPS.map((_, i) => <i key={i} className={i <= step ? 'done' : ''}/>)}
+                </div>
+              )}
+              <h2 className="wizard-heading" id="create-wizard-heading">{CREATE_STEPS[step]}</h2>
 
-              <div className="capacity-note">
-                <Users size={16}/>
-                <span>
-                  Up to <strong>{Number(form.courts) * 5} {pluralWord(Number(form.courts) * 5, 'player')}</strong> at any one time
-                </span>
-              </div>
+              <form onSubmit={submitCreateStep}>
+                {step === 0 && (
+                  <>
+                    <p className="wizard-intro">Choose the date you've booked your courts for.</p>
+                    {!editing && <div className="capacity-note book-courts">
+                      <div><CalendarDays size={20} style={{ flexShrink: 0 }}/><h2>Book your courts first</h2></div>
+                      <p>This website does not book courts. Please book your courts through the Places Leisure app before creating an event here. This website is only for letting the wider group know what has been booked and when.</p>
+                    </div>}
+                    <label>Event date
+                      <input type="date" min={ukDateKey()} value={draft.event_date}
+                        onChange={e => changeCreateDraft({ event_date: e.target.value })} required disabled={creating}/>
+                    </label>
+                  </>
+                )}
 
-              <button
-                className="primary-button submit-button"
-                type="submit"
-                disabled={creating}
-              >
-                {creating ? 'Creating event…' : 'Create event'}
-                {!creating && <ArrowLeft className="arrow-flip" size={17}/>}
-              </button>
-            </form>
+                {step === 1 && (
+                  <>
+                    <p className="wizard-intro">When does your session start and finish?</p>
+                    <div className="form-row">
+                      <label>From
+                        <input type="time" value={draft.start_time} required disabled={creating}
+                          onChange={e => changeCreateDraft({ start_time: e.target.value })}/>
+                      </label>
+                      <label>Until
+                        <input type="time" value={draft.end_time} required disabled={creating}
+                          onChange={e => changeCreateDraft({ end_time: e.target.value })}/>
+                      </label>
+                    </div>
+                    {validTimeValue(draft.start_time) && validTimeValue(draft.end_time) &&
+                      mins(draft.end_time) <= mins(draft.start_time) &&
+                      <p className="wizard-error">End time must be after start time.</p>}
+                  </>
+                )}
+
+                {step === 2 && (
+                  <>
+                    <p className="wizard-intro">Where have you booked your courts?</p>
+                    <div className="wizard-venue-options">
+                      {Object.keys(LOCATIONS).map(name => (
+                        <button type="button" key={name}
+                          className={`court-option wizard-venue ${draft.location === name ? 'active' : ''}`}
+                          aria-pressed={draft.location === name} disabled={creating}
+                          onClick={() => changeCreateDraft({ location: name,
+                            ...(!editing && draft.location !== name ? { courts: '' } : {}) })}>
+                          <span><MapPin size={18}/>{name}</span>
+                          {draft.location === name && <Check size={20}/>}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+
+                {step === 3 && (
+                  <>
+                    <p className="wizard-intro">How many courts have you booked at {draft.location}?</p>
+                    {matching && <div className="capacity-note">
+                      <Users size={20}/><span>This session already has {matching.courts} {pluralWord(matching.courts, 'court')}. You can add {limit} more.</span>
+                    </div>}
+                    <div className="court-options">
+                      {Array.from({ length: limit }, (_, i) => i + 1).map(n => (
+                        <button type="button" key={n}
+                          className={`court-option ${draftCourtCount === n ? 'active' : ''}`}
+                          aria-pressed={draftCourtCount === n} disabled={creating}
+                          onClick={() => changeCreateDraft({ courts: String(n) })}>{n}</button>
+                      ))}
+                    </div>
+                    {limit === 0 && <p className="wizard-error">No more courts can be added to this session. Go back and check your date, time and location.</p>}
+                    {draftCourtCount > 0 && draftCourtCount <= limit &&
+                      <div className="capacity-note"><Users size={18}/>
+                        <span>Up to <strong>{proposedCapacity} {pluralWord(proposedCapacity, 'player')}</strong> at any one time across the session.</span>
+                      </div>}
+                  </>
+                )}
+
+                {step === 4 && (
+                  <>
+                    <label>Your name
+                      <input value={draft.creator_name} maxLength={50} required disabled={creating}
+                        onChange={e => changeCreateDraft({ creator_name: e.target.value })} placeholder="Enter your name"/>
+                    </label>
+                    <label className="wizard-check">
+                      <input type="checkbox" checked={draft.playing} disabled={creating}
+                        onChange={e => changeCreateDraft({ playing: e.target.checked })}/>
+                      <span>I'm playing in this session</span>
+                    </label>
+                    {draft.playing && (
+                      <>
+                        <label>How long are you playing?</label>
+                        <div className="slot-options">
+                          {(['full', ...(showSlots ? ['first','second'] : [])]).map(choice => (
+                            <button type="button" key={choice} disabled={creating}
+                              className={`slot ${draft.playingSlot === choice ? 'selected' : ''}`}
+                              aria-pressed={draft.playingSlot === choice}
+                              onClick={() => changeCreateDraft({ playingSlot: choice })}>
+                              <strong>{playingSlotLabel(choice)}</strong>
+                              <span>{choice === 'second' ? addHour(draft.start_time) : draft.start_time} – {choice === 'first' ? addHour(draft.start_time) : draft.end_time}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </>
+                )}
+
+                {isSummary && (
+                  <>
+                    <p className="wizard-intro">Make sure everything matches your Places Leisure booking.</p>
+                    <div className="wizard-summary">
+                      {summaryRows.map(row => (
+                        <div className="wizard-summary-row" key={row.step}>
+                          <row.icon size={20}/>
+                          <div><span>{row.label}</span><strong>{row.value}</strong>{row.detail && <span>{row.detail}</span>}</div>
+                          <button type="button" className="secondary-button" onClick={() => startSummaryEdit(row.step)}
+                            disabled={creating} aria-label={`Edit ${row.label.toLowerCase()}`}>Edit</button>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="capacity-note"><Users size={20}/>
+                      <span>{matching ? `Your courts will be added to an existing event. ${totalCourts} ${pluralWord(totalCourts, 'court')} in total.` : `New session: ${totalCourts} ${pluralWord(totalCourts, 'court')}.`} Capacity for {proposedCapacity} players at any one time.</span>
+                    </div>
+                    {invalid && <p className="wizard-error">{invalid} Use Edit to make a correction.</p>}
+                    <label className="wizard-check">
+                      <input type="checkbox" checked={placesConfirmed} disabled={creating}
+                        onChange={e => setPlacesConfirmed(e.target.checked)}/>
+                      <span>I've already booked these courts in the Places Leisure app.</span>
+                    </label>
+                  </>
+                )}
+
+                {createError && <p className="wizard-error" role="alert">{createError}</p>}
+                <div className="wizard-actions">
+                  <button type="submit" className="primary-button"
+                    disabled={creating || !!invalid || (isSummary && !placesConfirmed)}>
+                    {creating ? 'Creating event…' : editing ? 'Confirm change' : isSummary ? 'Create event' : 'Continue'}
+                    {!creating && (editing ? <Check size={18}/> : <ArrowLeft className="arrow-flip" size={18}/>)}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {createdEvent && (
         <div className="modal-backdrop organiser-token-backdrop">
-          <div className="modal organiser-token-modal">
+          <div className="modal organiser-token-modal create-wizard-success">
             <div className="modal-head">
               <div>
                 <div className="eyebrow">
@@ -2123,6 +2307,19 @@ function App() {
                 ? `Your ${createdEvent.courts} additional ${pluralWord(createdEvent.courts, 'court')} ${pluralWord(createdEvent.courts, 'has', 'have')} been added to the existing ${createdEvent.location} session.`
                 : `Your ${createdEvent.location} session is ready to go.`}
             </p>
+
+            {createdEvent.storageWarning && (
+              <p role="alert">Your browser could not save your access credentials. Copy your organiser key before continuing; automatic booking cancellation may not be available on this device.</p>
+            )}
+            {createdEvent.bookingStatus === 'booked' && (
+              <div className="capacity-note"><Check size={18}/><span>You’re on the list! ({playingSlotLabel(createdEvent.slot)})</span></div>
+            )}
+            {createdEvent.bookingStatus === 'already_booked' && (
+              <p>A player with your name is already on the list. No duplicate was added. Your original booking has not changed.</p>
+            )}
+            {createdEvent.bookingStatus === 'full' && (
+              <p>Your courts were added successfully, but the requested playing time is full. You have not been added to the player list.</p>
+            )}
 
             <div className="token-heading">
               <strong>Your private organiser key</strong>
@@ -2150,6 +2347,15 @@ function App() {
               </span>
             </div>
 
+            {createdEvent.bookingStatus === 'booked' && (
+              <button type="button" className="secondary-button wizard-calendar"
+                onClick={() => openSheet({ type: 'calendar',
+                  event: events.find(e => e.id === createdEvent.eventId) || createdEvent.event,
+                  slot: createdEvent.slot, justBooked: true })}>
+                <CalendarPlus size={18}/> Add to calendar
+              </button>
+            )}
+
             <button
               className="primary-button submit-button"
               onClick={continueToCreatedEvent}
@@ -2169,8 +2375,10 @@ function App() {
       {sheet && (
         <BottomSheet
           key={sheet.type}
+          extraClass={createdEvent && sheet.type === 'calendar' ? 'create-success-calendar' : ''}
           title={
-            sheet.type === 'remove'
+            sheet.type === 'discard-create' ? 'Discard this event?'
+              : sheet.type === 'remove'
               ? (sheet.own ? 'Cancel your booking?' : 'Remove player?')
               : sheet.type === 'cancel' ? `Cancel your ${pluralWord(sheet.courts, 'court')}?`
               : sheet.type === 'manage-courts' ? 'Manage my courts'
@@ -2189,6 +2397,15 @@ function App() {
           busy={sheetBusy}
           onClose={closeSheet}
         >
+          {sheet.type === 'discard-create' && (
+            <>
+              <p className="court-sheet-copy create-discard-copy">Your entered details will be lost. The event has not been created.</p>
+              <div className="court-sheet-actions create-discard-actions">
+                <button type="button" className="secondary-button" onClick={closeSheet}>Keep editing</button>
+                <button type="button" className="court-sheet-danger" onClick={discardCreateFlow}>Discard</button>
+              </div>
+            </>
+          )}
           {sheet.type === 'remove' && (
             <>
               <p className="court-sheet-copy">
