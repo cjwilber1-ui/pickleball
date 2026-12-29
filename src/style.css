@@ -837,7 +837,6 @@ footer span:first-child {
   border-radius: 12px;
   flex-wrap: wrap;
    background: #fff;
-  border: 2px solid #1b5a40;
 }
 
 .organiser-active-copy {
@@ -846,6 +845,10 @@ footer span:first-child {
   gap: 10px;
   color: #24633d;
   flex-direction: column;
+}
+
+.organiser-active-panel h2 {
+    margin: 1rem 0 .5rem 0;
 }
 
 .organiserModeHeader {
