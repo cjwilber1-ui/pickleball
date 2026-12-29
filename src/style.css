@@ -816,6 +816,15 @@ footer span:first-child {
   align-items: center;
   gap: 10px;
   color: #24633d;
+  flex-direction: column;
+}
+
+.organiserModeHeader {
+    display: flex;
+    flex-direction: row!important;
+    align-items: center;
+    width: 100%;
+    gap: 5px!important;
 }
 
 .organiser-active-copy div {
