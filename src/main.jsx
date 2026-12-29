@@ -74,19 +74,28 @@ const demo = [
   }
 ];
 
-const fmtDate = d =>
-  new Date(d + 'T12:00:00').toLocaleDateString('en-GB', {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long'
-  });
+// All human-readable dates use UK ordinal days, including 11th–13th.
+const ordinalDay = day => {
+  const n = Number(day);
+  const lastTwo = n % 100;
+  const suffix = lastTwo >= 11 && lastTwo <= 13
+    ? 'th'
+    : ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th');
+  return `${n}${suffix}`;
+};
 
-const fmtShort = d =>
-  new Date(d + 'T12:00:00').toLocaleDateString('en-GB', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short'
-  });
+function formatDisplayDate(d, { weekday, month }) {
+  const date = new Date(d + 'T12:00:00');
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat('en-GB', {
+    weekday, month, day: 'numeric'
+  }).formatToParts(date).map(part =>
+    part.type === 'day' ? ordinalDay(part.value) : part.value
+  ).join('');
+}
+
+const fmtDate = d => formatDisplayDate(d, { weekday: 'long', month: 'long' });
+const fmtShort = d => formatDisplayDate(d, { weekday: 'short', month: 'short' });
 
 const mins = t => {
   const [h, m] = t.split(':').map(Number);
@@ -145,6 +154,19 @@ function eventPath(event) {
   }
   // Legacy links remain supported, including during a staged deployment.
   return `/?event=${encodeURIComponent(event.id)}`;
+}
+
+// Only used by the offline/demo version. Shared events use the server RPC.
+function demoOrganiserCode(existingTokens = []) {
+  const alphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+  let code;
+  do {
+    code = Array.from(
+      crypto.getRandomValues(new Uint8Array(5)),
+      value => alphabet[value % alphabet.length]
+    ).join('');
+  } while (existingTokens.includes(code));
+  return code;
 }
 
 function demoEventCode(events) {
@@ -637,7 +659,7 @@ function App() {
 
     try {
       await navigator.clipboard.writeText(createdEvent.token);
-      toast('Organiser token copied.');
+      toast('Organiser key copied.');
     } catch {
       toast('Please select and copy the token manually.');
     }
@@ -698,14 +720,7 @@ function App() {
 
   async function share(e) {
     const link = new URL(eventPath(e), window.location.origin).href;
-    const date = new Date(e.event_date + 'T12:00:00');
-    const day = date.getDate();
-    const suffix = day >= 11 && day <= 13
-      ? 'th'
-      : ({ 1: 'st', 2: 'nd', 3: 'rd' }[day % 10] || 'th');
-    const weekday = date.toLocaleDateString('en-GB', { weekday: 'long' });
-    const month = date.toLocaleDateString('en-GB', { month: 'long' });
-    const shareDate = `${weekday} ${day}${suffix} ${month}`;
+    const shareDate = fmtDate(e.event_date);
     const courtLabel = pluralWord(e.courts, 'court');
 
     const message =
@@ -791,11 +806,12 @@ function App() {
     let merged = false;
     let eventId;
     let newOrganiserToken;
+    let newOrganiserCode;
 
     try {
       if (supabase) {
         const { data, error } = await supabase.rpc(
-          'create_event',
+          'create_event_with_short_key',
           payload
         );
 
@@ -806,10 +822,11 @@ function App() {
 
         eventId = data.event_id;
         newOrganiserToken = data.organiser_token;
+        newOrganiserCode = data.organiser_code;
         merged = !!data.merged;
 
-        if (!eventId || !newOrganiserToken) {
-          toast('The event was created, but the organiser token was not returned. Please contact the app administrator.');
+        if (!eventId || !newOrganiserToken || !newOrganiserCode) {
+          toast('The event was created, but the organiser key was not returned. Please contact the app administrator.');
           return;
         }
 
@@ -831,7 +848,8 @@ function App() {
           e.location.toLowerCase() === payload.location.toLowerCase()
         );
 
-        newOrganiserToken = crypto.randomUUID();
+        newOrganiserCode = demoOrganiserCode(existing?.organiser_tokens || []);
+        newOrganiserToken = newOrganiserCode;
 
         if (existing) {
           if (existing.courts + requestedCourts > maxCourts) {
@@ -893,7 +911,7 @@ function App() {
 
       setCreatedEvent({
         eventId,
-        token: newOrganiserToken,
+        token: newOrganiserCode,
         merged,
         courts: requestedCourts,
         location: payload.location,
@@ -1113,18 +1131,40 @@ function App() {
     if (!event || !eventMatchesReference(event, eventReferenceFromUrl())) {
       throw new Error('This session is no longer open.');
     }
+
+    const isShort = t.length === 5;
+    let accessToken = isShort ? t.toUpperCase() : t;
+
     if (supabase) {
-      const { data, error } = await supabase.rpc('verify_organiser', {
-        p_event_id: event.id, p_token: t
-      });
-      if (error) throw error;
-      if (!data) throw new Error('That organiser key is not valid.');
-    } else if (!(event.organiser_tokens || []).includes(t)) {
+      if (isShort) {
+        const { data, error } = await supabase.rpc('claim_organiser_short_key', {
+          p_event_id: event.id, p_code: accessToken
+        });
+        if (error) throw error;
+        if (data?.reason === 'rate_limited') {
+          const minutes = Math.max(1, Math.ceil(Number(data.retry_after || 900) / 60));
+          throw new Error(`Too many incorrect keys. Please try again in ${minutes} ${pluralWord(minutes, 'minute')}.`);
+        }
+        if (data?.ok !== true || !data.organiser_token) {
+          throw new Error('That organiser key is not valid.');
+        }
+        // Only this long credential is stored/sent to the existing management RPCs.
+        accessToken = data.organiser_token;
+      } else {
+        // Legacy long keys remain case-sensitive and work as before.
+        const { data, error } = await supabase.rpc('verify_organiser', {
+          p_event_id: event.id, p_token: t
+        });
+        if (error) throw error;
+        if (!data) throw new Error('That organiser key is not valid.');
+      }
+    } else if (!(event.organiser_tokens || []).includes(accessToken)) {
       throw new Error('That organiser key is not valid.');
     }
-    localStorage.setItem(organiserKey(event.id), t);
+
+    localStorage.setItem(organiserKey(event.id), accessToken);
     if (eventMatchesReference(event, eventReferenceFromUrl())) {
-      setOrganiserToken(t);
+      setOrganiserToken(accessToken);
       setVerifiedOrganiserEventId(event.id);
       toast('Organiser controls enabled.');
     }
@@ -1752,7 +1792,7 @@ function App() {
             </p>
 
             <div className="token-heading">
-              <strong>Your private organiser token</strong>
+              <strong>Your private organiser key</strong>
               <span>Keep this safe — you'll need it to manage the event.</span>
             </div>
 
@@ -1762,7 +1802,7 @@ function App() {
                 type="button"
                 className="icon-button"
                 onClick={copyOrganiserToken}
-                title="Copy organiser token"
+                title="Copy organiser key"
               >
                 <Copy size={18}/>
               </button>
@@ -1771,9 +1811,9 @@ function App() {
             <div className="token-warning">
               <ShieldCheck size={18}/>
               <span>
-                Anyone with this token can remove players and cancel the entire event.
-                It is stored as a secure hash in the database, so it cannot be
-                retrieved if you lose it.
+                Anyone with this key can remove players and cancel the entire event.
+                Only a hash is stored in the database. Save your key somewhere safe,
+                as it will not be shown again.
               </span>
             </div>
 
@@ -1786,7 +1826,7 @@ function App() {
             </button>
 
             <p className="token-reminder">
-              We recommend copying this token and saving it somewhere safe
+              We recommend copying this key and saving it somewhere safe
               before continuing.
             </p>
           </div>
@@ -1853,7 +1893,7 @@ function App() {
               handleSheetAction(() => claimOrganiser(sheet.event));
             }}>
               <p className="court-sheet-copy">
-                Enter the private organiser key you received when you created this event.
+                Enter the five-character organiser key, or the original longer key you received when you created this event.
                 Only a verified organiser can remove other players or cancel the entire event.
               </p>
               <label>
@@ -1861,7 +1901,7 @@ function App() {
                 <input type="text" value={keyInput}
                   onChange={e => { setKeyInput(e.target.value); setSheetError(''); }}
                   autoCapitalize="none" autoCorrect="off" spellCheck={false}
-                  autoComplete="off" placeholder="Paste your organiser key"
+                  autoComplete="off" placeholder="Enter organiser key"
                   disabled={sheetBusy} required/>
               </label>
               <div className="court-sheet-actions single">
