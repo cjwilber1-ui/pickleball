@@ -267,7 +267,7 @@ function calendarChoices(platform) {
   if (platform === 'android') {
     return [
       { kind: 'google', label: 'Add to Google Calendar' },
-      { kind: 'ics', label: 'Other calendar' }
+      { kind: 'ics', label: 'Add to other calendar' }
     ];
   }
   if (platform === 'windows') {
@@ -1912,24 +1912,31 @@ function App() {
                   <span><Clock3 size={18}/>{details.startTime} – {details.endTime}</span>
                   <span><MapPin size={18}/>{details.location}</span>
                 </div>
-                <div className="court-sheet-actions">
-                  {choices.slice(0, 2).map((choice, index) => (
+                <div className="court-sheet-actions single">
+                  <button type="button" className="primary-button"
+                    onClick={() => chooseCalendar(choices[0].kind)}>
+                    <CalendarPlus size={18} style={{ flexShrink: 0 }}/>
+                    {choices[0].label}
+                  </button>
+
+                  {choices.slice(1).map(choice => (
                     <button type="button" key={choice.kind}
-                      className={index === 0 ? 'primary-button' : 'secondary-button'}
+                      className="text-button"
+                      style={{
+                        width: '100%',
+                        justifyContent: 'center',
+                        textDecoration: 'underline',
+                        minHeight: 44,
+                        padding: '4px 0',
+                        border: 0,
+                        background: 'transparent',
+                        color: '#42664e'
+                      }}
                       onClick={() => chooseCalendar(choice.kind)}>
-                      {index === 0 && <CalendarPlus size={18} style={{ flexShrink: 0 }}/>}
                       {choice.label}
                     </button>
                   ))}
                 </div>
-                {choices.length > 2 && (
-                  <div className="court-sheet-actions single">
-                    <button type="button" className="secondary-button"
-                      onClick={() => chooseCalendar(choices[2].kind)}>
-                      {choices[2].label}
-                    </button>
-                  </div>
-                )}
                 {platform === 'ios' && (
                   <p className="court-sheet-copy" style={{ fontSize: '13px' }}>
                     Apple Calendar uses a calendar invitation. If it downloads instead
