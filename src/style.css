@@ -364,7 +364,7 @@ main {
 
 .icon-button {
   width: 40px;
-  height: 40px;
+  min-height: 40px;
   border: 1px solid #e1e8e1;
   border-radius: 10px;
   background: white;
@@ -698,7 +698,7 @@ input:focus {
 
 .remove-button organiser-remove-button {
 
-  height: 34px;
+  min-height: 34px;
 
 }
 
@@ -1481,7 +1481,7 @@ dialog.court-sheet::backdrop { background: #14251d66; }
 
 .court-sheet-actions button {
   width: 100%;
-  min-height: 50px;
+  min-height: 54px;
   display: flex;
   align-items: center;
   justify-content: center;
