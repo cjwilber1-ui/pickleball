@@ -1233,7 +1233,7 @@ function App() {
                 </div>
               ) : (
                 <>
-                  <h2>Save your spot.</h2>
+                  <h2>Book your spot</h2>
 
                   <form onSubmit={addBooking}>
                     <label>
@@ -1333,11 +1333,12 @@ function App() {
               {organiserMode && (
                 <div className="organiser-active-panel">
                   <div className="organiser-active-copy">
+                    <div class="organiserModeHeader">
                     <ShieldCheck size={20}/>
                     <div>
                       <h2>Organiser mode enabled</h2>
+                      </div>
                       <span>You can remove players and cancel this entire event.</span>
-                    </div>
                   </div>
 
                   <button
