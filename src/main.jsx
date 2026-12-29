@@ -1704,60 +1704,6 @@ function App() {
                 </span>
               </div>
 
-              {organiserMode && (
-                <div className="organiser-active-panel" style={{ flexWrap: 'wrap' }}>
-                  <div className="organiser-active-copy">
-                    <div className="organiserModeHeader">
-                    <ShieldCheck size={20}/>
-                      <h2>Organiser mode enabled</h2>
-                      </div>
-                      <span>You can remove players and manage your {contributionCourts} contributed {pluralWord(contributionCourts, 'court')}.</span>
-                  </div>
-
-                  <button
-                    type="button"
-                    className="organiser-exit-button"
-                    onClick={exitOrganiserMode}
-                  >
-                    <LogOut size={15}/>
-                    Exit
-                  </button>
-
-                  <div style={{ display: 'grid', gap: 10, width: '100%' }}>
-                    <button type="button" className="secondary-button"
-                      style={{ width: '100%', justifyContent: 'center', minHeight: 44, opacity: editLockReason ? 0.6 : 1 }}
-                      disabled={!!editLockReason} onClick={openEventEditor}>
-                      {editLockReason ? <Lock size={16}/> : <Pencil size={16}/>} Edit event details
-                    </button>
-                    {editLockReason && <span style={{ fontSize: 13, color: '#52645a' }}>{editLockReason}</span>}
-                    <button type="button" className="primary-button" onClick={openCourtManagement}
-                      style={{ width: '100%' }}>
-                      <Users size={18}/> Manage my courts
-                    </button>
-                  </div>
-
-                  <div className="organiser-cancel-section">
-                    <div className="organiser-cancel-copy">
-                      <h2>Cancel your {pluralWord(contributionCourts, 'court')}</h2>
-                      <span>
-                        Only your contributed courts will be removed. Any other organisers' courts remain booked on this site.
-                        If no courts remain, the event will be cancelled.
-                      </span>
-                    </div>
-
-                    <button
-                      type="button"
-                      className="cancel-event-button"
-                      onClick={() => openSheet({ type: 'cancel', event: active, courts: contributionCourts })}
-                      disabled={cancelling}
-                    >
-                      <CalendarX size={16}/>
-                      {cancelling ? 'Cancelling…' : `Cancel my ${pluralWord(contributionCourts, 'court')}`}
-                    </button>
-                  </div>
-                </div>
-              )}
-
               {active.bookings.length === 0 ? (
                 <div className="empty-lineup">
                   No players yet. Be the first to join.
@@ -1798,6 +1744,60 @@ function App() {
                 </div>
               )}
             </section>
+
+            {organiserMode && (
+              <section className="organiser-active-panel" aria-label="Organiser controls" style={{ flexWrap: 'wrap' }}>
+                <div className="organiser-active-copy">
+                  <div className="organiserModeHeader">
+                  <ShieldCheck size={20}/>
+                    <h2>Organiser mode enabled</h2>
+                    </div>
+                    <span>You can remove players and manage your {contributionCourts} contributed {pluralWord(contributionCourts, 'court')}.</span>
+                </div>
+
+                <button
+                  type="button"
+                  className="organiser-exit-button"
+                  onClick={exitOrganiserMode}
+                >
+                  <LogOut size={15}/>
+                  Exit
+                </button>
+
+                <div style={{ display: 'grid', gap: 10, width: '100%' }}>
+                  <button type="button" className="secondary-button"
+                    style={{ width: '100%', justifyContent: 'center', minHeight: 54, opacity: editLockReason ? 0.6 : 1 }}
+                    disabled={!!editLockReason} onClick={openEventEditor}>
+                    {editLockReason ? <Lock size={16}/> : <Pencil size={16}/>} Edit event details
+                  </button>
+                  {editLockReason && <span style={{ fontSize: 16, color: '#222' }}>{editLockReason}</span>}
+                  <button type="button" className="primary-button" onClick={openCourtManagement}
+                    style={{ width: '100%' }}>
+                    <Users size={18}/> Manage my courts
+                  </button>
+                </div>
+
+                <div className="organiser-cancel-section">
+                  <div className="organiser-cancel-copy">
+                    <h2>Cancel your {pluralWord(contributionCourts, 'court')}</h2>
+                    <span>
+                      Only your contributed courts will be removed. Any other organisers' courts remain booked on this site.
+                      If no courts remain, the event will be cancelled.
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    className="cancel-event-button"
+                    onClick={() => openSheet({ type: 'cancel', event: active, courts: contributionCourts })}
+                    disabled={cancelling}
+                  >
+                    <CalendarX size={16}/>
+                    {cancelling ? 'Cancelling…' : `Cancel my ${pluralWord(contributionCourts, 'court')}`}
+                  </button>
+                </div>
+              </section>
+            )}
 
             <div className="share-footer">
               <button
@@ -2474,7 +2474,7 @@ function App() {
                   ))}
                 </div>
                 {platform === 'ios' && (
-                  <p className="court-sheet-copy" style={{ fontSize: '13px' }}>
+                  <p className="court-sheet-copy" style={{ fontSize: '16px' }}>
                     Apple Calendar uses a calendar invitation. If it downloads instead
                     of opening, open the file to save it, or try opening this page in Safari.
                   </p>
