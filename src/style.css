@@ -195,19 +195,6 @@ main {
   background: #8db49a;
 }
 
-.ball {
-  position: absolute;
-  top: 46%;
-  left: 63%;
-  width: 36px;
-  height: 36px;
-  background: #e5bd58;
-  border: 5px solid #fff;
-  border-radius: 50%;
-  box-shadow: 0 4px 12px #0002;
-  color: transparent;
-}
-
 .events-section {
   padding: 34px 0 70px;
 }
@@ -623,7 +610,7 @@ input:focus {
   align-items: center;
   gap: 8px;
   color: #42664e;
-  font: 700 12px 'DM Sans';
+  font: 700 16px 'DM Sans';
   cursor: pointer;
 }
 
