@@ -460,20 +460,59 @@ function validTimeValue(value) {
   return /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
 }
 
-function validateCreateStep(step, draft, events) {
-  if (step === 0 && (!draft.event_date || draft.event_date < ukDateKey())) return 'Choose today or a future date.';
-  if (step === 1 && (!validTimeValue(draft.start_time) || !validTimeValue(draft.end_time) ||
-      mins(draft.end_time) <= mins(draft.start_time) || eventHasEnded(draft)))
-    return 'Choose a valid session time that has not already ended.';
-  if (step === 2 && !LOCATIONS[draft.location]) return 'Choose a location.';
-  if (step === 3 && (!Number.isInteger(Number(draft.courts)) || Number(draft.courts) < 1 ||
-      Number(draft.courts) > createCourtLimit(events, draft))) return 'Choose an available number of courts.';
-  if (step === 4) {
-    if (!draft.creator_name.trim() || draft.creator_name.trim().length > 50) return 'Enter your name (up to 50 characters).';
-    if (draft.playing && (!['full','first','second'].includes(draft.playingSlot) ||
-        (draft.playingSlot !== 'full' && duration(draft) < 120))) return 'Choose a valid playing time.';
+function createStepErrors(step, draft, events) {
+  const errors = {};
+  if (step === 0) {
+    if (!draft.event_date) errors.event_date = 'Choose an event date.';
+    else if (draft.event_date < ukDateKey()) errors.event_date = 'Choose today or a future date.';
   }
-  return '';
+  if (step === 1) {
+    const startValid = validTimeValue(draft.start_time);
+    const endValid = validTimeValue(draft.end_time);
+    if (!startValid && !endValid) {
+      errors.start_time = errors.end_time = 'Enter a start time and an end time.';
+    } else if (!startValid) errors.start_time = 'Enter a start time.';
+    else if (!endValid) errors.end_time = 'Enter an end time.';
+    else if (mins(draft.end_time) <= mins(draft.start_time)) {
+      errors.start_time = errors.end_time = 'End time must be after start time.';
+    } else if (eventHasEnded(draft)) {
+      errors.start_time = errors.end_time = 'Choose a session time that has not already ended.';
+    }
+  }
+  if (step === 2 && !LOCATIONS[draft.location]) errors.location = 'Choose a location.';
+  if (step === 3) {
+    const limit = createCourtLimit(events, draft);
+    const selected = Number(draft.courts);
+    if (limit === 0) errors.courts = 'No more courts can be added. Change the date, time or location.';
+    else if (!Number.isInteger(selected) || selected < 1) errors.courts = 'Choose how many courts you have booked.';
+    else if (selected > limit) errors.courts = limit === 1 ? 'Only 1 court is available. Choose 1 court.' : `Choose between 1 and ${limit} courts.`;
+  }
+  if (step === 4) {
+    if (!draft.creator_name.trim()) errors.creator_name = 'Enter your name.';
+    else if (draft.creator_name.trim().length > 50) errors.creator_name = 'Enter a name of up to 50 characters.';
+    if (draft.playing && (!['full','first','second'].includes(draft.playingSlot) ||
+        (draft.playingSlot !== 'full' && duration(draft) < 120))) errors.playingSlot = 'Choose your playing time.';
+  }
+  return errors;
+}
+
+function createSummaryErrors(draft, events, placesConfirmed) {
+  const errors = Object.assign({}, ...Array.from({ length: CREATE_SUMMARY_STEP },
+    (_, i) => createStepErrors(i, draft, events)));
+  if (!placesConfirmed) errors.placesConfirmed = 'Confirm that you have already booked the courts in the Places Leisure app.';
+  return errors;
+}
+
+function createValidationMessage(errors) {
+  if (errors.creator_name === 'Enter your name.' && errors.playingSlot === 'Choose your playing time.') {
+    const rest = Object.entries(errors).filter(([key]) => key !== 'creator_name' && key !== 'playingSlot').map(([,message]) => message);
+    return ['Enter your name and choose your playing time.', ...new Set(rest)].join(' ');
+  }
+  return [...new Set(Object.values(errors))].join(' ');
+}
+
+function validateCreateStep(step, draft, events) {
+  return createValidationMessage(createStepErrors(step, draft, events));
 }
 
 function updateCreateDraft(draft, changes) {
@@ -517,6 +556,13 @@ const CREATE_WIZARD_CSS = `
   .create-wizard .wizard-actions { position:fixed; bottom:0; left:0; right:0; background:white; padding:14px 20px calc(14px + env(safe-area-inset-bottom)); border-top:1px solid #e4e9e5; z-index:2; }
   .create-wizard .wizard-actions > button { width:100%; min-height:54px; }
   .create-wizard .wizard-error { color:#a53636; line-height:1.4; font-weight:600; margin:0; }
+  .create-wizard input.wizard-invalid { border:2px solid #b43b3b !important; background:#fff4f3; box-shadow:0 0 0 2px #b43b3b15; }
+  .create-wizard .wizard-invalid-group { outline:2px solid #b43b3b; outline-offset:4px; border-radius:9px; }
+  .create-wizard .wizard-summary-row.wizard-invalid-group { outline-offset:-2px; padding:14px 8px; background:#fff4f3; }
+  .create-wizard .wizard-check.wizard-invalid-group { outline-offset:4px; color:#a53636; }
+  .create-wizard .wizard-invalid-group .court-option,
+  .create-wizard .wizard-invalid-group .slot { border-color:#b43b3b; }
+  .create-wizard .wizard-validation-prompt { color:#a53636; font-weight:600; background:#fff4f3; border:1px solid #e1a3a3; border-radius:9px; padding:12px; font-size:16px; line-height:1.45; margin:2px 0 0; }
   .create-wizard-success { padding-bottom:calc(120px + env(safe-area-inset-bottom)); }
   .create-wizard-success .wizard-calendar { width:100%; justify-content:center; min-height:48px; margin-top:12px; }
 `;
@@ -557,6 +603,7 @@ function App() {
   const [createPosition, setCreatePosition] = useState({ step: 0, editing: false });
   const [editDraft, setEditDraft] = useState(null);
   const [createError, setCreateError] = useState('');
+  const [createValidationAttempted, setCreateValidationAttempted] = useState(false);
   const [placesConfirmed, setPlacesConfirmed] = useState(false);
   const wizardIdRef = useRef(null);
   const creatingRef = useRef(false);
@@ -622,6 +669,7 @@ function App() {
         setModal(true);
         setCreatePosition({ step: h.step, editing: !!h.editing });
         setCreateError('');
+        setCreateValidationAttempted(false);
         if (!h.editing) setEditDraft(null);
         else setEditDraft(old => old || { ...formRef.current });
       } else {
@@ -888,6 +936,7 @@ function App() {
     setCreatePosition({ step: 0, editing: false });
     setEditDraft(null);
     setCreateError('');
+    setCreateValidationAttempted(false);
     setPlacesConfirmed(false);
     window.history.pushState({ bookingView: 'create', flowId, depth: 1, step: 0, editing: false }, '', window.location.href);
     setModal(true);
@@ -903,6 +952,7 @@ function App() {
     else window.history.pushState(next, '', window.location.href);
     setCreatePosition({ step, editing });
     setCreateError('');
+    setCreateValidationAttempted(false);
   }
 
   function discardCreateFlow() {
@@ -915,6 +965,7 @@ function App() {
     setForm(initialCreateForm());
     setPlacesConfirmed(false);
     setCreateError('');
+    setCreateValidationAttempted(false);
     if (h?.bookingView === 'create') window.history.go(-Math.max(1, Number(h.depth) || 1));
   }
 
@@ -948,6 +999,14 @@ function App() {
     if (!createPosition.editing) setPlacesConfirmed(false);
   }
 
+  function revealCreateValidation() {
+    setCreateValidationAttempted(true);
+    window.requestAnimationFrame(() => {
+      const firstInvalid = document.querySelector('.create-wizard [data-wizard-invalid="true"]');
+      if (firstInvalid) firstInvalid.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    });
+  }
+
   function submitCreateStep(ev) {
     ev.preventDefault();
     if (creatingRef.current || wizardBackPendingRef.current) return;
@@ -958,7 +1017,7 @@ function App() {
     }
     const draft = editing ? editDraft || form : form;
     const error = validateCreateStep(step, draft, events);
-    if (error) { setCreateError(error); return; }
+    if (error) { setCreateError(''); revealCreateValidation(); return; }
 
     if (editing) {
       // Edits are transactional: only commit after reviewing dependent fields.
@@ -966,7 +1025,7 @@ function App() {
         const reason = validateCreateStep(dependent, draft, events);
         if (reason) {
           navigateCreateStep(dependent, true, true);
-          setCreateError(reason);
+          revealCreateValidation();
           return;
         }
       }
@@ -986,6 +1045,7 @@ function App() {
     setForm(initialCreateForm());
     setPlacesConfirmed(false);
     setCreateError('');
+    setCreateValidationAttempted(false);
     wizardIdRef.current = null;
     // Collapse intermediate wizard history entries BEFORE opening the success screen.
     // This makes Back from the new event return straight to the overview.
@@ -1068,10 +1128,10 @@ function App() {
   async function createEvent(ev) {
     ev.preventDefault();
     if (creatingRef.current) return;
-    if (!placesConfirmed) { setCreateError('Confirm that you have already booked the courts.'); return; }
-    for (let i = 0; i < CREATE_SUMMARY_STEP; i++) {
-      const reason = validateCreateStep(i, form, events);
-      if (reason) { setCreateError(reason + ' Use Edit to update the details.'); return; }
+    if (Object.keys(createSummaryErrors(form, events, placesConfirmed)).length) {
+      setCreateError('');
+      revealCreateValidation();
+      return;
     }
     const payload = { event_date: form.event_date, start_time: form.start_time,
       end_time: form.end_time, location: form.location, courts: Number(form.courts),
@@ -2102,9 +2162,16 @@ function App() {
         const totalCourts = (matching?.courts || 0) + draftCourtCount;
         const proposedCapacity = matching?.public_code === '5PRMAP' ? Math.min(16, totalCourts * 5) : totalCourts * 5;
         const isSummary = step === CREATE_SUMMARY_STEP && !editing;
-        const invalid = isSummary
-          ? Array.from({ length: CREATE_SUMMARY_STEP }, (_, i) => validateCreateStep(i, draft, events)).find(Boolean)
-          : validateCreateStep(step, draft, events);
+        const errors = isSummary ? createSummaryErrors(draft, events, placesConfirmed) : createStepErrors(step, draft, events);
+        const shownErrors = createValidationAttempted ? errors : {};
+        const prompt = createValidationMessage(shownErrors) + (isSummary && Object.keys(shownErrors).some(key => key !== 'placesConfirmed') ? ' Use Edit to correct the highlighted details.' : '');
+        const hasError = (...keys) => keys.some(key => !!shownErrors[key]);
+        const invalidProps = (...keys) => hasError(...keys) ? {
+          'aria-invalid': true, 'aria-describedby': 'wizard-validation-prompt', 'data-wizard-invalid': 'true'
+        } : {};
+        const groupClass = (base, ...keys) => base + (hasError(...keys) ? ' wizard-invalid-group' : '');
+        const inputClass = key => hasError(key) ? 'wizard-invalid' : undefined;
+        const rowFields = [['event_date'], ['start_time','end_time'], ['location'], ['courts'], ['creator_name','playingSlot']];
         const showSlots = duration(draft) >= 120;
         const summaryRows = [
           { icon: CalendarDays, label: 'Date', value: draft.event_date ? fmtDate(draft.event_date) + ' ' + draft.event_date.slice(0, 4) : '', step: 0 },
@@ -2139,7 +2206,7 @@ function App() {
               )}
               <h2 className="wizard-heading" id="create-wizard-heading">{CREATE_STEPS[step]}</h2>
 
-              <form onSubmit={submitCreateStep}>
+              <form noValidate onSubmit={submitCreateStep}>
                 {step === 0 && (
                   <>
                     <p className="wizard-intro">Choose the date you've booked your courts for.</p>
@@ -2148,7 +2215,7 @@ function App() {
                       <p>This website does not book courts. Please book your courts through the Places Leisure app before creating an event here. This website is only for letting the wider group know what has been booked and when.</p>
                     </div>}
                     <label>Event date
-                      <input type="date" min={ukDateKey()} value={draft.event_date}
+                      <input type="date" className={inputClass('event_date')} {...invalidProps('event_date')} min={ukDateKey()} value={draft.event_date}
                         onChange={e => changeCreateDraft({ event_date: e.target.value })} required disabled={creating}/>
                     </label>
                   </>
@@ -2159,24 +2226,22 @@ function App() {
                     <p className="wizard-intro">When does your session start and finish?</p>
                     <div className="form-row">
                       <label>From
-                        <input type="time" value={draft.start_time} required disabled={creating}
+                        <input type="time" className={inputClass('start_time')} {...invalidProps('start_time')} value={draft.start_time} required disabled={creating}
                           onChange={e => changeCreateDraft({ start_time: e.target.value })}/>
                       </label>
                       <label>Until
-                        <input type="time" value={draft.end_time} required disabled={creating}
+                        <input type="time" className={inputClass('end_time')} {...invalidProps('end_time')} value={draft.end_time} required disabled={creating}
                           onChange={e => changeCreateDraft({ end_time: e.target.value })}/>
                       </label>
                     </div>
-                    {validTimeValue(draft.start_time) && validTimeValue(draft.end_time) &&
-                      mins(draft.end_time) <= mins(draft.start_time) &&
-                      <p className="wizard-error">End time must be after start time.</p>}
+
                   </>
                 )}
 
                 {step === 2 && (
                   <>
                     <p className="wizard-intro">Where have you booked your courts?</p>
-                    <div className="wizard-venue-options">
+                    <div className={groupClass('wizard-venue-options', 'location')} role="group" aria-label="Location" {...invalidProps('location')}>
                       {Object.keys(LOCATIONS).map(name => (
                         <button type="button" key={name}
                           className={`court-option wizard-venue ${draft.location === name ? 'active' : ''}`}
@@ -2197,7 +2262,7 @@ function App() {
                     {matching && <div className="capacity-note">
                       <Users size={20}/><span>This session already has {matching.courts} {pluralWord(matching.courts, 'court')}. You can add {limit} more.</span>
                     </div>}
-                    <div className="court-options">
+                    <div className={groupClass('court-options', 'courts')} role="group" aria-label="Number of courts" {...invalidProps('courts')}>
                       {Array.from({ length: limit }, (_, i) => i + 1).map(n => (
                         <button type="button" key={n}
                           className={`court-option ${draftCourtCount === n ? 'active' : ''}`}
@@ -2205,7 +2270,7 @@ function App() {
                           onClick={() => changeCreateDraft({ courts: String(n) })}>{n}</button>
                       ))}
                     </div>
-                    {limit === 0 && <p className="wizard-error">No more courts can be added to this session. Go back and check your date, time and location.</p>}
+                    {limit === 0 && !hasError('courts') && <p className="wizard-error">No more courts can be added to this session. Go back and check your date, time and location.</p>}
                     {draftCourtCount > 0 && draftCourtCount <= limit &&
                       <div className="capacity-note"><Users size={18}/>
                         <span>Up to <strong>{proposedCapacity} {pluralWord(proposedCapacity, 'player')}</strong> at any one time across the session.</span>
@@ -2216,7 +2281,7 @@ function App() {
                 {step === 4 && (
                   <>
                     <label>Your name
-                      <input value={draft.creator_name} maxLength={50} required disabled={creating}
+                      <input className={inputClass('creator_name')} {...invalidProps('creator_name')} value={draft.creator_name} maxLength={50} required disabled={creating}
                         onChange={e => changeCreateDraft({ creator_name: e.target.value })} placeholder="Enter your name"/>
                     </label>
                     <label className="wizard-check">
@@ -2227,7 +2292,7 @@ function App() {
                     {draft.playing && (
                       <>
                         <label>How long are you playing?</label>
-                        <div className="slot-options">
+                        <div className={groupClass('slot-options', 'playingSlot')} role="group" aria-label="Playing time" {...invalidProps('playingSlot')}>
                           {(['full', ...(showSlots ? ['first','second'] : [])]).map(choice => (
                             <button type="button" key={choice} disabled={creating}
                               className={`slot ${draft.playingSlot === choice ? 'selected' : ''}`}
@@ -2248,7 +2313,7 @@ function App() {
                     <p className="wizard-intro">Make sure everything matches your Places Leisure booking.</p>
                     <div className="wizard-summary">
                       {summaryRows.map(row => (
-                        <div className="wizard-summary-row" key={row.step}>
+                        <div className={groupClass('wizard-summary-row', ...rowFields[row.step])} key={row.step} {...invalidProps(...rowFields[row.step])}>
                           <row.icon size={20}/>
                           <div><span>{row.label}</span><strong>{row.value}</strong>{row.detail && <span>{row.detail}</span>}</div>
                           <button type="button" className="secondary-button" onClick={() => startSummaryEdit(row.step)}
@@ -2259,19 +2324,19 @@ function App() {
                     <div className="capacity-note"><Users size={20}/>
                       <span>{matching ? `Your courts will be added to an existing event. ${totalCourts} ${pluralWord(totalCourts, 'court')} in total.` : `New session: ${totalCourts} ${pluralWord(totalCourts, 'court')}.`} Capacity for {proposedCapacity} players at any one time.</span>
                     </div>
-                    {invalid && <p className="wizard-error">{invalid} Use Edit to make a correction.</p>}
-                    <label className="wizard-check">
-                      <input type="checkbox" checked={placesConfirmed} disabled={creating}
+                    <label className={groupClass('wizard-check', 'placesConfirmed')} {...invalidProps('placesConfirmed')}>
+                      <input type="checkbox" checked={placesConfirmed} disabled={creating} {...invalidProps('placesConfirmed')}
                         onChange={e => setPlacesConfirmed(e.target.checked)}/>
                       <span>I've already booked these courts in the Places Leisure app.</span>
                     </label>
                   </>
                 )}
 
+                {prompt && <p id="wizard-validation-prompt" className="wizard-validation-prompt" role="alert">{prompt}</p>}
                 {createError && <p className="wizard-error" role="alert">{createError}</p>}
                 <div className="wizard-actions">
                   <button type="submit" className="primary-button"
-                    disabled={creating || !!invalid || (isSummary && !placesConfirmed)}>
+                    disabled={creating}>
                     {creating ? 'Creating event…' : editing ? 'Confirm change' : isSummary ? 'Create event' : 'Continue'}
                     {!creating && (editing ? <Check size={18}/> : <ArrowLeft className="arrow-flip" size={18}/>)}
                   </button>
