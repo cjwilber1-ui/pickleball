@@ -204,6 +204,38 @@ function ukCalendarDate(date, time) {
   throw new Error('This time falls in the UK clock change. Please check the session time.');
 }
 
+// Match session availability to UK local date/time, not UTC midnight.
+const ukWallClockFormatter = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/London',
+  year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit',
+  hourCycle: 'h23'
+});
+
+function ukWallClockKey(timestamp = Date.now()) {
+  const parts = Object.fromEntries(
+    ukWallClockFormatter.formatToParts(new Date(timestamp)).map(p => [p.type, p.value])
+  );
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}`;
+}
+
+function ukDateKey(timestamp = Date.now()) {
+  return ukWallClockKey(timestamp).slice(0, 10);
+}
+
+function eventHasEnded(event, timestamp = Date.now()) {
+  if (!event?.event_date || !event?.end_time) return false;
+  try {
+    const seconds = Number(event.end_time.split(':')[2] || 0);
+    const end = ukCalendarDate(event.event_date, event.end_time).getTime() + seconds * 1000;
+    return timestamp >= end;
+  } catch {
+    // A wall-clock comparison is a safe fallback around the spring clock change.
+    return ukWallClockKey(timestamp) >=
+      event.event_date + 'T' + event.end_time.slice(0, 5) + ':00';
+  }
+}
+
 const calendarStamp = date => date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
 const calendarEscape = text => String(text)
   .replace(/\\/g, '\\\\').replace(/\r\n|\r|\n/g, '\\n')
@@ -376,6 +408,19 @@ function BottomSheet({ title, busy = false, onClose, children }) {
 
 function App() {
   const [events, setEvents] = useState(supabase ? [] : demo);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const refreshClock = () => setNow(Date.now());
+    const timer = window.setInterval(refreshClock, 15000);
+    window.addEventListener('focus', refreshClock);
+    document.addEventListener('visibilitychange', refreshClock);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refreshClock);
+      document.removeEventListener('visibilitychange', refreshClock);
+    };
+  }, []);
   const [selected, setSelected] = useState(eventReferenceFromUrl);
   const [modal, setModal] = useState(false);
   const [createdEvent, setCreatedEvent] = useState(null);
@@ -447,7 +492,11 @@ function App() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  const active = events.find(e => eventMatchesReference(e, selected));
+  const upcomingEvents = useMemo(
+    () => events.filter(e => !eventHasEnded(e, now)),
+    [events, now]
+  );
+  const active = upcomingEvents.find(e => eventMatchesReference(e, selected));
   const organiserMode = !!active && !!organiserToken && verifiedOrganiserEventId === active.id;
 
   useLayoutEffect(() => {
@@ -537,7 +586,7 @@ function App() {
     const { data: eventRows, error } = await supabase
       .from('public_events')
       .select('*')
-      .gte('event_date', new Date().toISOString().slice(0, 10))
+      .gte('event_date', ukDateKey())
       .order('event_date')
       .order('start_time');
 
@@ -643,10 +692,10 @@ function App() {
 
   const visible = useMemo(
     () =>
-      events.filter(
-        e => filter === 'upcoming' || e.event_date === futureDate(0)
+      upcomingEvents.filter(
+        e => filter === 'upcoming' || e.event_date === ukDateKey(now)
       ),
-    [events, filter]
+    [upcomingEvents, filter, now]
   );
 
   function toast(s) {
@@ -801,6 +850,11 @@ function App() {
       creator_name: form.creator_name.trim()
     };
 
+    if (eventHasEnded(payload)) {
+      toast('Choose a session that has not already ended.');
+      return;
+    }
+
     setCreating(true);
 
     let merged = false;
@@ -929,6 +983,13 @@ function App() {
     ev.preventDefault();
 
     if (!active || !join.name.trim() || bookingInProgress) return;
+
+    // Recheck at the moment of booking, even between clock updates.
+    if (eventHasEnded(active)) {
+      setNow(Date.now());
+      toast('This session has already ended.');
+      return;
+    }
 
     if (eventIsFull) {
       toast('Sorry, this event is full.');
