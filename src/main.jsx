@@ -130,6 +130,27 @@ const counts = e => {
   };
 };
 
+function demoContribution(event, token) {
+  return (event.organiser_contributions || []).find(c => c.token === token);
+}
+
+function keepBookingsForCapacity(bookings, cap) {
+  let first = 0, second = 0;
+  const kept = [], removed = [];
+  for (const b of bookings) {
+    const usesFirst = b.slot === 'full' || b.slot === 'first';
+    const usesSecond = b.slot === 'full' || b.slot === 'second';
+    if ((usesFirst && first >= cap) || (usesSecond && second >= cap)) {
+      removed.push(b.id);
+    } else {
+      kept.push(b);
+      if (usesFirst) first++;
+      if (usesSecond) second++;
+    }
+  }
+  return { kept, removed };
+}
+
 const tokenKey = id => `court-booking-token-${id}`;
 const organiserKey = id => `court-organiser-${id}`;
 
@@ -454,6 +475,7 @@ function App() {
 
   const [organiserToken, setOrganiserToken] = useState('');
   const [verifiedOrganiserEventId, setVerifiedOrganiserEventId] = useState(null);
+  const [contributionCourts, setContributionCourts] = useState(0);
   const [audit, setAudit] = useState([]);
 
   // Keep the overview underneath directly opened event links. Do not add
@@ -482,6 +504,7 @@ function App() {
       setSelected(reference);
       setOrganiserToken('');
       setVerifiedOrganiserEventId(null);
+      setContributionCourts(0);
       setModal(!reference && window.history.state?.bookingView === 'create');
       setCreatedEvent(null);
       setSheet(null);
@@ -497,7 +520,7 @@ function App() {
     [events, now]
   );
   const active = upcomingEvents.find(e => eventMatchesReference(e, selected));
-  const organiserMode = !!active && !!organiserToken && verifiedOrganiserEventId === active.id;
+  const organiserMode = !!active && !!organiserToken && verifiedOrganiserEventId === active.id && contributionCourts > 0;
 
   useLayoutEffect(() => {
     const previous = window.history.scrollRestoration;
@@ -625,6 +648,7 @@ function App() {
   useEffect(() => {
     if (!active) {
       setVerifiedOrganiserEventId(null);
+      setContributionCourts(0);
       setOrganiserToken('');
       return;
     }
@@ -633,42 +657,44 @@ function App() {
 
     if (!savedToken) {
       setVerifiedOrganiserEventId(null);
+      setContributionCourts(0);
       setOrganiserToken('');
       return;
     }
 
     let disposed = false;
     async function verifySavedToken() {
+      let ownCourts;
       if (supabase) {
-        const { data, error } = await supabase.rpc('verify_organiser', {
-          p_event_id: active.id,
-          p_token: savedToken
+        const { data, error } = await supabase.rpc('organiser_contribution_details', {
+          p_event_id: active.id, p_organiser_token: savedToken
         });
-
         if (disposed) return;
-        if (error || !data) {
-          localStorage.removeItem(organiserKey(active.id));
+        if (!error && data?.ok) ownCourts = Number(data.courts);
+        if (error) {
           setVerifiedOrganiserEventId(null);
+          setContributionCourts(0);
           setOrganiserToken('');
           return;
         }
       } else {
-        const tokens = active.organiser_tokens || [];
-
-        if (!tokens.includes(savedToken)) {
-          setVerifiedOrganiserEventId(null);
-          setOrganiserToken('');
-          return;
-        }
+        ownCourts = demoContribution(active, savedToken)?.courts;
       }
-
+      if (!ownCourts) {
+        localStorage.removeItem(organiserKey(active.id));
+        setVerifiedOrganiserEventId(null);
+        setContributionCourts(0);
+        setOrganiserToken('');
+        return;
+      }
       setOrganiserToken(savedToken);
+      setContributionCourts(ownCourts);
       setVerifiedOrganiserEventId(active.id);
     }
 
     verifySavedToken();
     return () => { disposed = true; };
-  }, [active?.id]);
+  }, [active?.id, active?.courts]);
 
   useEffect(() => {
     if (!supabase) return;
@@ -764,6 +790,7 @@ function App() {
     setSelected(null);
     setOrganiserToken('');
     setVerifiedOrganiserEventId(null);
+    setContributionCourts(0);
     window.history.replaceState({ bookingView: 'overview' }, '', '/');
   }
 
@@ -891,6 +918,7 @@ function App() {
 
         setOrganiserToken(newOrganiserToken);
         setVerifiedOrganiserEventId(eventId);
+        setContributionCourts(requestedCourts);
 
         await loadEvents();
 
@@ -925,6 +953,10 @@ function App() {
                     organiser_tokens: [
                       ...(e.organiser_tokens || []),
                       newOrganiserToken
+                    ],
+                    organiser_contributions: [
+                      ...(e.organiser_contributions || []),
+                      { token: newOrganiserToken, courts: requestedCourts }
                     ]
                   }
                 : e
@@ -939,6 +971,7 @@ function App() {
             public_code: demoEventCode(events),
             ...payload,
             organiser_tokens: [newOrganiserToken],
+            organiser_contributions: [{ token: newOrganiserToken, courts: requestedCourts }],
             bookings: []
           };
 
@@ -952,6 +985,7 @@ function App() {
 
         setOrganiserToken(newOrganiserToken);
         setVerifiedOrganiserEventId(eventId);
+        setContributionCourts(requestedCourts);
       }
 
       setModal(false);
@@ -1078,6 +1112,10 @@ function App() {
     setSheet(null);
     setSheetError('');
     setKeyInput('');
+    if (sheet?.type === 'cancellation-result' && sheet.result.event_cancelled &&
+        eventMatchesReference(sheet.event, eventReferenceFromUrl())) {
+      backToOverview();
+    }
   }
 
   function showCalendar(event) {
@@ -1125,7 +1163,7 @@ function App() {
     }
 
     if (supabase) {
-      const { data, error } = await supabase.rpc('remove_booking_authorised', {
+      const { data, error } = await supabase.rpc('remove_booking_contribution_authorised', {
         p_booking_id: b.id,
         p_cancel_token: ownToken || null,
         p_organiser_token: eventToken
@@ -1137,7 +1175,7 @@ function App() {
       }
     } else {
       const own = !!ownToken && ownToken === b.cancel_token;
-      const organiser = !!eventToken && (event.organiser_tokens || []).includes(eventToken);
+      const organiser = !!eventToken && !!demoContribution(event, eventToken);
       if (!own && !organiser) {
         throw new Error('Only this booking holder or the event organiser can remove this player.');
       }
@@ -1158,31 +1196,82 @@ function App() {
         !eventMatchesReference(event, eventReferenceFromUrl())) {
       throw new Error('Please verify your organiser access again.');
     }
-    const savedOrganiser = localStorage.getItem(organiserKey(event.id)) || organiserToken;
+    const savedOrganiser = organiserToken;
     if (!savedOrganiser) throw new Error('Your organiser key could not be found.');
     setCancelling(true);
     try {
+      let result;
       if (supabase) {
-        const { data, error } = await supabase.rpc('cancel_event', {
+        const { data, error } = await supabase.rpc('cancel_organiser_contribution', {
           p_event_id: event.id, p_organiser_token: savedOrganiser
         });
         if (error) throw error;
-        if (!data) {
-          await loadEvents();
-          throw new Error('This event may already have been cancelled.');
+        if (!data || typeof data.remaining_courts !== 'number') {
+          throw new Error('Could not confirm the cancellation. Please refresh the event.');
         }
+        result = data;
+      } else {
+        const own = demoContribution(active, savedOrganiser);
+        if (!own) throw new Error('Your contribution is no longer active.');
+        const remaining = active.courts - own.courts;
+        const cap = counts({ ...active, courts: remaining }).cap;
+        const removed = remaining ? keepBookingsForCapacity(active.bookings, cap).removed : [];
+        result = { event_cancelled: remaining === 0, remaining_courts: remaining,
+          cancelled_courts: own.courts, removed_count: removed.length, removed_ids: removed };
+        setAudit(old => [...active.bookings.filter(b => removed.includes(b.id)).map(b => ({
+          person: b.player_name, by: 'Event organiser', reason: 'Capacity reduced',
+          at: new Date().toLocaleString()
+        })), ...old]);
       }
-      setEvents(old => old.filter(e => e.id !== event.id));
+
+      setEvents(old => result.event_cancelled
+        ? old.filter(e => e.id !== event.id)
+        : old.map(e => e.id === event.id ? {
+            ...e, courts: result.remaining_courts,
+            bookings: e.bookings.filter(b => !result.removed_ids.includes(b.id)),
+            organiser_tokens: (e.organiser_tokens || []).filter(t => t !== savedOrganiser),
+            organiser_contributions: (e.organiser_contributions || []).filter(c => c.token !== savedOrganiser)
+          } : e));
       localStorage.removeItem(organiserKey(event.id));
+      for (const id of result.removed_ids) localStorage.removeItem(tokenKey(id));
+
       if (eventMatchesReference(event, eventReferenceFromUrl())) {
         setOrganiserToken('');
         setVerifiedOrganiserEventId(null);
-        backToOverview();
+        setContributionCourts(0);
+        setSheet({ type: 'cancellation-result', event, result });
       }
-      toast('Event cancelled. Its booking history has been retained.');
       if (supabase) await loadEvents();
     } finally {
       setCancelling(false);
+    }
+  }
+
+  async function shareCancellation(receipt) {
+    const { event, result } = receipt;
+    const link = new URL(eventPath(event), window.location.origin).href;
+    const when = `${fmtDate(event.event_date)} at ${event.location}, ${event.start_time.slice(0, 5)} – ${event.end_time.slice(0, 5)}`;
+    const cancelled = `${result.cancelled_courts} ${pluralWord(result.cancelled_courts, 'court')}`;
+    const message = result.event_cancelled
+      ? `Unfortunately, the session on ${when} has been cancelled as no courts remain. Sorry for the inconvenience.`
+      : `Unfortunately, I've had to cancel ${cancelled} for the session on ${when}. The session is still going ahead with ${result.remaining_courts} ${pluralWord(result.remaining_courts, 'court')}.` +
+        (result.removed_count > 0
+          ? '\n\nSome players have lost their spots because capacity has been reduced. Players who joined first have kept their places. Please check whether you are still on the list:'
+          : '\n\nPlease check the updated event details:');
+    if (typeof navigator.share === 'function') {
+      try {
+        await navigator.share(result.event_cancelled ? { text: message } : { text: message, url: link });
+        return;
+      } catch (error) {
+        if (error?.name === 'AbortError') return;
+      }
+    }
+    const text = result.event_cancelled ? message : `${message}\n\n${link}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('Update copied — ready to paste into your group chat.');
+    } catch {
+      setSheet(old => old?.type === 'cancellation-result' ? { ...old, manualMessage: text } : old);
     }
   }
 
@@ -1196,6 +1285,7 @@ function App() {
     const isShort = t.length === 5;
     let accessToken = isShort ? t.toUpperCase() : t;
 
+    let ownCourts;
     if (supabase) {
       if (isShort) {
         const { data, error } = await supabase.rpc('claim_organiser_short_key', {
@@ -1211,22 +1301,23 @@ function App() {
         }
         // Only this long credential is stored/sent to the existing management RPCs.
         accessToken = data.organiser_token;
-      } else {
-        // Legacy long keys remain case-sensitive and work as before.
-        const { data, error } = await supabase.rpc('verify_organiser', {
-          p_event_id: event.id, p_token: t
-        });
-        if (error) throw error;
-        if (!data) throw new Error('That organiser key is not valid.');
       }
-    } else if (!(event.organiser_tokens || []).includes(accessToken)) {
-      throw new Error('That organiser key is not valid.');
+      const { data, error } = await supabase.rpc('organiser_contribution_details', {
+        p_event_id: event.id, p_organiser_token: accessToken
+      });
+      if (error) throw error;
+      if (!data?.ok) throw new Error('That organiser key is not valid or its courts have been cancelled.');
+      ownCourts = Number(data.courts);
+    } else {
+      ownCourts = demoContribution(event, accessToken)?.courts;
+      if (!ownCourts) throw new Error('That organiser key is not valid.');
     }
 
     localStorage.setItem(organiserKey(event.id), accessToken);
     if (eventMatchesReference(event, eventReferenceFromUrl())) {
       setOrganiserToken(accessToken);
       setVerifiedOrganiserEventId(event.id);
+      setContributionCourts(ownCourts);
       toast('Organiser controls enabled.');
     }
   }
@@ -1238,6 +1329,7 @@ function App() {
 
     setOrganiserToken('');
     setVerifiedOrganiserEventId(null);
+    setContributionCourts(0);
 
     toast('Organiser mode disabled.');
   }
@@ -1442,7 +1534,7 @@ function App() {
                     <ShieldCheck size={20}/>
                       <h2>Organiser mode enabled</h2>
                       </div>
-                      <span>You can remove players and cancel this entire event.</span>
+                      <span>You can remove players and cancel your {contributionCourts} contributed {pluralWord(contributionCourts, 'court')}.</span>
                   </div>
 
                   <button
@@ -1456,21 +1548,21 @@ function App() {
 
                   <div className="organiser-cancel-section">
                     <div className="organiser-cancel-copy">
-                      <h2>Cancel entire event</h2>
+                      <h2>Cancel your {pluralWord(contributionCourts, 'court')}</h2>
                       <span>
-                        Remove this session from the public list and prevent further bookings.
-                        Existing bookings and history will be retained.
+                        Only your contributed courts will be removed. Any other organisers' courts remain booked on this site.
+                        If no courts remain, the event will be cancelled.
                       </span>
                     </div>
 
                     <button
                       type="button"
                       className="cancel-event-button"
-                      onClick={() => openSheet({ type: 'cancel', event: active })}
+                      onClick={() => openSheet({ type: 'cancel', event: active, courts: contributionCourts })}
                       disabled={cancelling}
                     >
                       <CalendarX size={16}/>
-                      {cancelling ? 'Cancelling event…' : 'Cancel event'}
+                      {cancelling ? 'Cancelling…' : `Cancel my ${pluralWord(contributionCourts, 'court')}`}
                     </button>
                   </div>
                 </div>
@@ -1872,7 +1964,7 @@ function App() {
             <div className="token-warning">
               <ShieldCheck size={18}/>
               <span>
-                Anyone with this key can remove players and cancel the entire event.
+                Anyone with this key can remove players and cancel your contributed courts.
                 Only a hash is stored in the database. Save your key somewhere safe,
                 as it will not be shown again.
               </span>
@@ -1900,7 +1992,11 @@ function App() {
           title={
             sheet.type === 'remove'
               ? (sheet.own ? 'Cancel your booking?' : 'Remove player?')
-              : sheet.type === 'cancel' ? 'Cancel entire event?'
+              : sheet.type === 'cancel' ? `Cancel your ${pluralWord(sheet.courts, 'court')}?`
+              : sheet.type === 'cancellation-result'
+                ? (sheet.result.event_cancelled ? 'Event cancelled'
+                  : sheet.result.removed_count > 0 ? 'This event was full'
+                  : `Your ${pluralWord(sheet.result.cancelled_courts, 'court')} ${sheet.result.cancelled_courts === 1 ? 'has' : 'have'} been cancelled`)
               : sheet.type === 'organiser' ? 'Enter organiser key'
               : sheet.type === 'share' ? 'Share event'
               : sheet.justBooked ? 'You’re on the list!' : 'Add to calendar'
@@ -1930,21 +2026,50 @@ function App() {
           {sheet.type === 'cancel' && (
             <>
               <p className="court-sheet-copy">
-                Cancel the {sheet.event.location} session on {fmtDate(sheet.event.event_date)}
+                Cancel your {sheet.courts} {pluralWord(sheet.courts, 'court')} at {sheet.event.location} on {fmtDate(sheet.event.event_date)}
                 {' '}({sheet.event.start_time.slice(0, 5)} – {sheet.event.end_time.slice(0, 5)})?
               </p>
               <p className="court-sheet-copy">
-                The event will be removed from the public list and no further bookings will be allowed.
-                Existing booking history will be retained. This cannot be undone in the app.
+                {sheet.courts === sheet.event.courts
+                  ? 'These are the last courts. The event will be removed from the public list.'
+                  : 'Other organisers’ courts will remain. If the new capacity is too low, players who joined first will keep their places, subject to their chosen playing times.'}
+                {' '}This cannot be undone in the app. Remember to cancel your courts separately in the Places Leisure app.
               </p>
               <div className="court-sheet-actions">
                 <button type="button" className="secondary-button"
-                  onClick={closeSheet} disabled={sheetBusy}>Keep event</button>
+                  onClick={closeSheet} disabled={sheetBusy}>Keep my {pluralWord(sheet.courts, 'court')}</button>
                 <button type="button" className="court-sheet-danger" disabled={sheetBusy}
                   onClick={() => handleSheetAction(() => cancelEvent(sheet.event))}>
-                  {sheetBusy ? 'Cancelling…' : 'Cancel event'}
+                  {sheetBusy ? 'Cancelling…' : `Cancel my ${pluralWord(sheet.courts, 'court')}`}
                 </button>
               </div>
+            </>
+          )}
+
+          {sheet.type === 'cancellation-result' && (
+            <>
+              <p className="court-sheet-copy">
+                {sheet.result.event_cancelled
+                  ? 'There are no courts remaining, so the entire event has been cancelled. Please let the group know.'
+                  : sheet.result.removed_count > 0
+                    ? "The cancellation of your contributed courts means we're now over capacity for this event. Some players have lost their spots — players who joined first have kept theirs, subject to their chosen playing times. Inform the group to check whether they’re still on the list."
+                    : `Your contribution has been cancelled. The session is still going ahead with ${sheet.result.remaining_courts} ${pluralWord(sheet.result.remaining_courts, 'court')}. No players have lost their spots.`}
+              </p>
+              {sheet.result.removed_count > 0 && (
+                <p className="court-sheet-copy">
+                  {sheet.result.removed_count} {pluralWord(sheet.result.removed_count, 'player')} {sheet.result.removed_count === 1 ? 'has' : 'have'} lost their place.
+                </p>
+              )}
+              <div className="court-sheet-actions single">
+                <button type="button" className="primary-button" disabled={sheetBusy}
+                  onClick={() => shareCancellation(sheet)}>
+                  <Share2 size={18}/> Let the group know
+                </button>
+              </div>
+              {sheet.manualMessage && (
+                <textarea className="court-sheet-share" value={sheet.manualMessage}
+                  readOnly rows={6} onFocus={e => e.target.select()}/>
+              )}
             </>
           )}
 
@@ -1955,7 +2080,7 @@ function App() {
             }}>
               <p className="court-sheet-copy">
                 Enter the five-character organiser key, or the original longer key you received when you created this event.
-                Only a verified organiser can remove other players or cancel the entire event.
+                Only a verified organiser can remove other players or cancel their contributed courts.
               </p>
               <label>
                 Organiser key
