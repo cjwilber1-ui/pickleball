@@ -498,7 +498,7 @@ main {
 
 .remove-button {
   width: 30px;
-  height: 30px;
+  min-height: 30px;
   border: 0;
   background: #fff2ef;
   color: #b56d5c;
@@ -670,7 +670,7 @@ input:focus {
 }
 
 .court-option {
-  height: 43px;
+  min-height: 43px;
   border: 1px solid #dfe7df;
   background: #fff;
   border-radius: 8px;
