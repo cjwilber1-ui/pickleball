@@ -1335,7 +1335,7 @@ function App() {
                   <div className="organiser-active-copy">
                     <ShieldCheck size={20}/>
                     <div>
-                      <strong>Organiser mode enabled</strong>
+                      <h2>Organiser mode enabled</h2>
                       <span>You can remove players and cancel this entire event.</span>
                     </div>
                   </div>
@@ -1351,7 +1351,7 @@ function App() {
 
                   <div className="organiser-cancel-section">
                     <div className="organiser-cancel-copy">
-                      <strong>Cancel entire event</strong>
+                      <h2>Cancel entire event</h2>
                       <span>
                         Remove this session from the public list and prevent further bookings.
                         Existing bookings and history will be retained.
