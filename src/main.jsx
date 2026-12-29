@@ -1335,7 +1335,6 @@ function App() {
                   <div className="organiser-active-copy">
                     <div class="organiserModeHeader">
                     <ShieldCheck size={20}/>
-                    <div>
                       <h2>Organiser mode enabled</h2>
                       </div>
                       <span>You can remove players and cancel this entire event.</span>
