@@ -203,7 +203,7 @@ function calendarFile(details) {
   const start = calendarStamp(ukCalendarDate(details.date, details.startTime));
   const end = calendarStamp(ukCalendarDate(details.date, details.endTime));
   const lines = [
-    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Court Club//Calendar//EN',
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Pickleball//Calendar//EN',
     'CALSCALE:GREGORIAN', 'BEGIN:VEVENT',
     'UID:' + calendarEscape(details.uid),
     'DTSTAMP:' + calendarStamp(new Date()),
@@ -242,12 +242,66 @@ function googleCalendarUrl(details) {
   return 'https://calendar.google.com/calendar/render?' + params.toString();
 }
 
+// Prefer a calendar appropriate for the device, but keep fallbacks.
+function calendarPlatform(nav = navigator) {
+  const ua = nav.userAgent || '';
+  const platform = nav.userAgentData?.platform || nav.platform || '';
+  if (/android/i.test(ua + ' ' + platform)) return 'android';
+  // iPadOS may advertise itself as a Mac when using desktop browsing.
+  if (/iPhone|iPad|iPod/i.test(ua + ' ' + platform) ||
+      (/Mac/i.test(platform) && (nav.maxTouchPoints || 0) > 1)) {
+    return 'ios';
+  }
+  if (/Mac/i.test(platform + ' ' + ua)) return 'mac';
+  if (/Win/i.test(platform) || /Windows/i.test(ua)) return 'windows';
+  return 'other';
+}
+
+function calendarChoices(platform) {
+  if (platform === 'ios' || platform === 'mac') {
+    return [
+      { kind: 'ics', label: 'Add to Apple Calendar' },
+      { kind: 'google', label: 'Google Calendar' }
+    ];
+  }
+  if (platform === 'android') {
+    return [
+      { kind: 'google', label: 'Add to Google Calendar' },
+      { kind: 'ics', label: 'Other calendar' }
+    ];
+  }
+  if (platform === 'windows') {
+    return [
+      { kind: 'outlook', label: 'Add to Outlook Calendar' },
+      { kind: 'google', label: 'Google Calendar' },
+      { kind: 'ics', label: 'Download calendar invitation' }
+    ];
+  }
+  return [
+    { kind: 'ics', label: 'Add to calendar' },
+    { kind: 'google', label: 'Google Calendar' }
+  ];
+}
+
+function outlookCalendarUrl(details) {
+  const params = new URLSearchParams({
+    path: '/calendar/action/compose',
+    rru: 'addevent',
+    startdt: ukCalendarDate(details.date, details.startTime).toISOString(),
+    enddt: ukCalendarDate(details.date, details.endTime).toISOString(),
+    subject: details.title,
+    location: details.location,
+    body: 'View your session: ' + details.url
+  });
+  return 'https://outlook.live.com/calendar/0/deeplink/compose?' + params.toString();
+}
+
 function downloadCalendar(details) {
   const blob = new Blob([calendarFile(details)], { type: 'text/calendar;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `court-club-${details.date}-${details.slot}.ics`;
+  link.download = `pickleball-${details.date}-${details.slot}.ics`;
   document.body.appendChild(link);
   link.click();
   link.remove();
@@ -336,19 +390,29 @@ function App() {
   useEffect(() => {
     const reference = eventReferenceFromUrl();
 
-    if (reference && window.history.state?.courtClubView !== 'event') {
+    // Upgrade existing event history entries from the previous version.
+    const previousView = window.history.state?.bookingView ||
+      window.history.state?.courtClubView;
+    if (reference && previousView !== 'event') {
       const originalUrl = window.location.pathname + window.location.search + window.location.hash;
-      window.history.replaceState({ courtClubView: 'overview' }, '', '/');
-      window.history.pushState({ courtClubView: 'event' }, '', originalUrl);
-    } else if (!reference) {
-      window.history.replaceState({ courtClubView: 'overview' }, '', '/');
+      window.history.replaceState({ bookingView: 'overview' }, '', '/');
+      window.history.pushState({ bookingView: 'event' }, '', originalUrl);
+    } else if (reference) {
+      window.history.replaceState({ bookingView: 'event' }, '', window.location.href);
+    } else if (previousView === 'create') {
+      // A reload in the create overlay must keep its overview history entry.
+      setModal(true);
+    } else {
+      window.history.replaceState({ bookingView: 'overview' }, '', '/');
     }
 
     function handlePopState() {
-      setSelected(eventReferenceFromUrl());
+      const reference = eventReferenceFromUrl();
+      setSelected(reference);
       setOrganiserToken('');
       setVerifiedOrganiserEventId(null);
-      setModal(false);
+      setModal(!reference && window.history.state?.bookingView === 'create');
+      setCreatedEvent(null);
       setSheet(null);
       setKeyInput('');
     }
@@ -381,7 +445,7 @@ function App() {
     if (!active || !eventMatchesReference(active, eventReferenceFromUrl())) return;
     const path = eventPath(active);
     if (window.location.pathname + window.location.search !== path) {
-      window.history.replaceState({ courtClubView: 'event' }, '', path);
+      window.history.replaceState({ bookingView: 'event' }, '', path);
     }
   }, [active?.id, active?.public_code]);
 
@@ -575,25 +639,49 @@ function App() {
     }
   }
 
+  function openCreateOverlay() {
+    if (creating || createdEvent || window.history.state?.bookingView === 'create') return;
+    // A separate history entry allows Android's native Back gesture to
+    // close this overlay rather than leave the website.
+    window.history.pushState({ bookingView: 'create' }, '', window.location.href);
+    setModal(true);
+  }
+
+  function closeCreateOverlay() {
+    if (creating) return;
+    if (window.history.state?.bookingView === 'create') {
+      window.history.back();
+    } else {
+      setModal(false);
+    }
+  }
+
   function continueToCreatedEvent() {
     if (!createdEvent) return;
     const eventId = createdEvent.eventId;
     setCreatedEvent(null);
+    // Replace the create entry with the new event. Back returns directly
+    // to the overview instead of reopening the completed create form.
     openEvent(eventId);
   }
 
   function openEvent(eventId) {
     if (!active) overviewScrollPosition.current = window.scrollY;
     setSheet(null);
+    setModal(false);
     const event = events.find(e => e.id === eventId);
     const path = eventPath(event || { id: eventId });
     setSelected(eventId);
-    window.history.pushState({ courtClubView: 'event' }, '', path);
+    if (window.history.state?.bookingView === 'create') {
+      window.history.replaceState({ bookingView: 'event' }, '', path);
+    } else {
+      window.history.pushState({ bookingView: 'event' }, '', path);
+    }
   }
 
   function backToOverview() {
     setSheet(null);
-    if (window.history.state?.courtClubView === 'event') {
+    if (window.history.state?.bookingView === 'event') {
       window.history.back();
       return;
     }
@@ -601,7 +689,7 @@ function App() {
     setSelected(null);
     setOrganiserToken('');
     setVerifiedOrganiserEventId(null);
-    window.history.replaceState({ courtClubView: 'overview' }, '', '/');
+    window.history.replaceState({ bookingView: 'overview' }, '', '/');
   }
 
   async function share(e) {
@@ -1472,7 +1560,8 @@ function App() {
         <div className="fixed-create">
           <button
             className="primary-button"
-            onClick={() => setModal(true)}
+            onClick={openCreateOverlay}
+            disabled={creating || !!createdEvent}
           >
             <Plus size={20}/>
             Create a new event
@@ -1484,7 +1573,7 @@ function App() {
         <div
           className="modal-backdrop"
           onMouseDown={e => {
-            if (e.target === e.currentTarget && !creating) setModal(false);
+            if (e.target === e.currentTarget) closeCreateOverlay();
           }}
         >
           <div className="modal">
@@ -1495,7 +1584,7 @@ function App() {
 
               <button
                 className="icon-button"
-                onClick={() => !creating && setModal(false)}
+                onClick={closeCreateOverlay}
                 disabled={creating}
               >
                 <X/>
@@ -1782,6 +1871,24 @@ function App() {
 
           {sheet.type === 'calendar' && (() => {
             const details = calendarDetails(sheet.event, sheet.slot);
+            const platform = calendarPlatform();
+            const choices = calendarChoices(platform);
+            function chooseCalendar(kind) {
+              setSheetError('');
+              try {
+                if (kind === 'ics') {
+                  downloadCalendar(details);
+                  closeSheet();
+                  toast('Calendar invitation downloaded. Open it to save the event.');
+                } else {
+                  const url = kind === 'outlook'
+                    ? outlookCalendarUrl(details) : googleCalendarUrl(details);
+                  window.open(url, '_blank', 'noopener,noreferrer');
+                }
+              } catch (error) {
+                setSheetError(error.message || 'Could not open your calendar.');
+              }
+            }
             return (
               <>
                 <p className="court-sheet-copy">
@@ -1806,19 +1913,29 @@ function App() {
                   <span><MapPin size={18}/>{details.location}</span>
                 </div>
                 <div className="court-sheet-actions">
-                  <button type="button" className="primary-button" onClick={() => {
-                    try {
-                      downloadCalendar(details);
-                      closeSheet();
-                      toast('Calendar invitation downloaded. Open it to save the event.');
-                    } catch (error) { setSheetError(error.message); }
-                  }}><CalendarPlus size={18}/> Add to calendar</button>
-                  <button type="button" className="secondary-button" onClick={() => {
-                    try {
-                      window.open(googleCalendarUrl(details), '_blank', 'noopener,noreferrer');
-                    } catch (error) { setSheetError(error.message); }
-                  }}>Google Calendar</button>
+                  {choices.slice(0, 2).map((choice, index) => (
+                    <button type="button" key={choice.kind}
+                      className={index === 0 ? 'primary-button' : 'secondary-button'}
+                      onClick={() => chooseCalendar(choice.kind)}>
+                      {index === 0 && <CalendarPlus size={18} style={{ flexShrink: 0 }}/>}
+                      {choice.label}
+                    </button>
+                  ))}
                 </div>
+                {choices.length > 2 && (
+                  <div className="court-sheet-actions single">
+                    <button type="button" className="secondary-button"
+                      onClick={() => chooseCalendar(choices[2].kind)}>
+                      {choices[2].label}
+                    </button>
+                  </div>
+                )}
+                {platform === 'ios' && (
+                  <p className="court-sheet-copy" style={{ fontSize: '13px' }}>
+                    Apple Calendar uses a calendar invitation. If it downloads instead
+                    of opening, open the file to save it, or try opening this page in Safari.
+                  </p>
+                )}
               </>
             );
           })()}
