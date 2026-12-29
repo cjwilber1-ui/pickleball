@@ -1750,20 +1750,10 @@ function App() {
                 <div className="organiser-active-copy">
                   <div className="organiserModeHeader">
                   <ShieldCheck size={20}/>
-                    <h2>Organiser mode enabled</h2>
+                    <h2>Manage your event</h2>
                     </div>
                     <span>You can remove players and manage your {contributionCourts} contributed {pluralWord(contributionCourts, 'court')}.</span>
                 </div>
-
-                <button
-                  type="button"
-                  className="organiser-exit-button"
-                  onClick={exitOrganiserMode}
-                >
-                  <LogOut size={15}/>
-                  Exit
-                </button>
-
                 <div style={{ display: 'grid', gap: 10, width: '100%' }}>
                   <button type="button" className="secondary-button"
                     style={{ width: '100%', justifyContent: 'center', minHeight: 54, opacity: editLockReason ? 0.6 : 1 }}
