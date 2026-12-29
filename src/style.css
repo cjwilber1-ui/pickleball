@@ -853,7 +853,7 @@ footer span:first-child {
 
 .organiser-active-panel h2, .organiser-active-panel span {
     color: #222;
-    opacity: 1;
+    opacity: 1!important;
 }
 .or
 
