@@ -897,10 +897,6 @@ footer span:first-child {
   .organiser-active-panel {
     align-items: flex-start;
   }
-
-  .organiser-active-copy span {
-    max-width: 190px;
-  }
 }
 
 .organiser-cancel-section {
