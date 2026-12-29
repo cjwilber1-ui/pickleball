@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { createClient } from '@supabase/supabase-js';
 import {
   CalendarDays, Clock3, MapPin, Plus, Users, ArrowLeft,
-  Share2, X, Check, Copy, ShieldCheck, LogOut, CalendarX, CalendarPlus
+  Share2, X, Check, Copy, ShieldCheck, LogOut, CalendarX, CalendarPlus, Lock, Pencil
 } from 'lucide-react';
 import './style.css';
 
@@ -149,6 +149,18 @@ function keepBookingsForCapacity(bookings, cap) {
     }
   }
   return { kept, removed };
+}
+
+function eventHasStarted(event, timestamp = Date.now()) {
+  return ukWallClockKey(timestamp) >=
+    event.event_date + 'T' + event.start_time.slice(0, 5) + ':00';
+}
+
+function sameEventSchedule(a, b) {
+  return a.event_date === b.event_date &&
+    a.start_time.slice(0, 5) === b.start_time.slice(0, 5) &&
+    a.end_time.slice(0, 5) === b.end_time.slice(0, 5) &&
+    a.location.trim().toLowerCase() === b.location.trim().toLowerCase();
 }
 
 const tokenKey = id => `court-booking-token-${id}`;
@@ -521,6 +533,14 @@ function App() {
   );
   const active = upcomingEvents.find(e => eventMatchesReference(e, selected));
   const organiserMode = !!active && !!organiserToken && verifiedOrganiserEventId === active.id && contributionCourts > 0;
+  const editLockReason = !organiserMode ? ''
+    : eventHasStarted(active, now) ? 'The session has already started.'
+    : contributionCourts !== active.courts ? 'Event details are locked while other organisers have contributed courts.'
+    : active.bookings.length > 1 ||
+      (active.bookings.length === 1 && !localStorage.getItem(tokenKey(active.bookings[0].id)))
+      ? 'Event details cannot be changed while other players are booked.'
+      : '';
+
 
   useLayoutEffect(() => {
     const previous = window.history.scrollRestoration;
@@ -1063,11 +1083,15 @@ function App() {
       const token = crypto.randomUUID();
 
       if (supabase) {
-        const { data, error } = await supabase.rpc('book_event', {
+        const { data, error } = await supabase.rpc('book_event_checked', {
           p_event_id: active.id,
           p_player_name: join.name.trim(),
           p_slot: slot,
-          p_cancel_token: token
+          p_cancel_token: token,
+          p_event_date: active.event_date,
+          p_start_time: active.start_time,
+          p_end_time: active.end_time,
+          p_location: active.location
         });
         if (error) {
           toast(error.message);
@@ -1244,6 +1268,159 @@ function App() {
       if (supabase) await loadEvents();
     } finally {
       setCancelling(false);
+    }
+  }
+
+  function requireManagementAccess(event) {
+    if (!event || !active || active.id !== event.id || !organiserMode ||
+        !eventMatchesReference(event, eventReferenceFromUrl())) {
+      throw new Error('Please verify your organiser access again.');
+    }
+  }
+
+  function openCourtManagement() {
+    if (!organiserMode) return;
+    openSheet({ type: 'manage-courts', event: active,
+      originalCourts: contributionCourts, courts: contributionCourts });
+  }
+
+  function openEventEditor() {
+    if (!organiserMode || editLockReason) return;
+    openSheet({ type: 'edit-event', event: active, draft: {
+      event_date: active.event_date,
+      start_time: active.start_time.slice(0, 5),
+      end_time: active.end_time.slice(0, 5),
+      location: active.location
+    } });
+  }
+
+  async function resizeCourts(receipt) {
+    const { event, originalCourts, courts } = receipt;
+    requireManagementAccess(event);
+    const own = Number(courts);
+    if (!Number.isInteger(own) || own < 1 || own === originalCourts) {
+      throw new Error('Choose a different number of courts, with at least one remaining.');
+    }
+    let result;
+    if (supabase) {
+      const { data, error } = await supabase.rpc('resize_organiser_contribution', {
+        p_event_id: event.id, p_organiser_token: organiserToken,
+        p_expected_courts: originalCourts, p_new_courts: own
+      });
+      if (error) throw error;
+      if (!data || typeof data.remaining_courts !== 'number' || !Array.isArray(data.removed_ids)) {
+        throw new Error('Could not confirm your court update. Please refresh the event.');
+      }
+      result = data;
+    } else {
+      const contribution = demoContribution(active, organiserToken);
+      if (!contribution || contribution.courts !== originalCourts) {
+        throw new Error('Your contribution has changed. Please reopen the court controls.');
+      }
+      const remaining = active.courts - originalCourts + own;
+      if (own > originalCourts && remaining > LOCATIONS[active.location]) {
+        throw new Error('The total court count would exceed the venue limit.');
+      }
+      const oldCapacity = counts(active).cap;
+      const capacity = counts({ ...active, courts: remaining }).cap;
+      const removed = own < originalCourts ? keepBookingsForCapacity(active.bookings, capacity).removed : [];
+      result = { event_cancelled: false, remaining_courts: remaining, own_courts: own,
+        cancelled_courts: Math.max(0, originalCourts - own), added_courts: Math.max(0, own - originalCourts),
+        old_capacity: oldCapacity, new_capacity: capacity, removed_count: removed.length, removed_ids: removed };
+      setAudit(old => [...active.bookings.filter(b => removed.includes(b.id)).map(b => ({
+        person: b.player_name, by: 'Event organiser', reason: 'Capacity reduced',
+        at: new Date().toLocaleString()
+      })), ...old]);
+    }
+    const updatedEvent = { ...active, ...(result.event_date ? {
+      event_date: result.event_date, start_time: result.start_time,
+      end_time: result.end_time, location: result.location
+    } : {}), courts: result.remaining_courts };
+    setEvents(old => old.map(e => e.id === event.id ? {
+      ...e, courts: result.remaining_courts,
+      ...(result.event_date ? {
+        event_date: result.event_date, start_time: result.start_time,
+        end_time: result.end_time, location: result.location
+      } : {}),
+      bookings: e.bookings.filter(b => !result.removed_ids.includes(b.id)),
+      organiser_contributions: (e.organiser_contributions || []).map(c =>
+        c.token === organiserToken ? { ...c, courts: result.own_courts } : c)
+    } : e));
+    for (const id of result.removed_ids) localStorage.removeItem(tokenKey(id));
+    if (eventMatchesReference(event, eventReferenceFromUrl())) {
+      setContributionCourts(result.own_courts);
+      setSheet({ type: result.cancelled_courts > 0 ? 'cancellation-result' : 'court-increase-result',
+        event: updatedEvent, result, reduction: true });
+    }
+    if (supabase) await loadEvents();
+  }
+
+  async function saveEventDetails(receipt) {
+    const { event, draft } = receipt;
+    requireManagementAccess(event);
+    if (editLockReason) throw new Error(editLockReason);
+    if (!sameEventSchedule(active, event)) throw new Error('The event details have changed. Please reopen the editor.');
+    if (!draft.event_date || !draft.start_time || !draft.end_time || !LOCATIONS[draft.location] ||
+        mins(draft.end_time) <= mins(draft.start_time) || eventHasStarted(draft)) {
+      throw new Error('Choose a valid future date and time, with the end after the start.');
+    }
+    if (sameEventSchedule(event, draft)) throw new Error('No event details have changed.');
+    if (active.courts > LOCATIONS[draft.location]) throw new Error('Reduce the court count before choosing this location.');
+    const booking = active.bookings[0];
+    const ownToken = booking ? localStorage.getItem(tokenKey(booking.id)) : null;
+    if (booking && booking.slot !== 'full' && duration(draft) < 120) {
+      throw new Error('Cancel your half-session booking before changing to a session shorter than two hours.');
+    }
+    let updated = draft;
+    if (supabase) {
+      const { data, error } = await supabase.rpc('edit_organiser_event', {
+        p_event_id: event.id, p_organiser_token: organiserToken, p_booking_token: ownToken,
+        p_original_date: event.event_date, p_original_start: event.start_time,
+        p_original_end: event.end_time, p_original_location: event.location,
+        p_event_date: draft.event_date, p_start_time: draft.start_time,
+        p_end_time: draft.end_time, p_location: draft.location
+      });
+      if (error) throw error;
+      if (!data?.event_date) throw new Error('Could not confirm the update. Please refresh the event.');
+      updated = data;
+    } else {
+      if (booking && ownToken !== booking.cancel_token) throw new Error('Only your own booking may remain when editing.');
+      if (events.some(e => e.id !== event.id && sameEventSchedule(e, draft))) {
+        throw new Error('An event already exists at that date, time and location. Editing cannot merge events.');
+      }
+    }
+    const updatedEvent = { ...active, ...updated };
+    setEvents(old => old.map(e => e.id === event.id ? { ...e, ...updated } : e));
+    if (eventMatchesReference(event, eventReferenceFromUrl())) {
+      setSheet({ type: 'event-edit-result', event: updatedEvent });
+    }
+    if (supabase) await loadEvents();
+  }
+
+  async function shareManagementUpdate(receipt) {
+    const { event, result } = receipt;
+    const when = `${fmtDate(event.event_date)} at ${event.location}, ${event.start_time.slice(0, 5)} – ${event.end_time.slice(0, 5)}`;
+    const link = new URL(eventPath(event), window.location.origin).href;
+    const extra = result ? Math.max(0, result.new_capacity - result.old_capacity) : 0;
+    const message = receipt.type === 'event-edit-result'
+      ? `The details of this session have changed. It will now take place on ${when}. Please check the updated details and update any calendar entries:`
+      : `I've added ${result.added_courts} ${pluralWord(result.added_courts, 'court')} to the session on ${when}. There are now ${result.remaining_courts} ${pluralWord(result.remaining_courts, 'court')}.` +
+        (extra > 0 ? ` We've increased capacity by ${extra} ${pluralWord(extra, 'space')} at any one time.` : '') +
+        ' Check the updated availability here:';
+    if (typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ text: message, url: link });
+        return;
+      } catch (error) {
+        if (error?.name === 'AbortError') return;
+      }
+    }
+    const text = `${message}\n\n${link}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('Update copied — ready to paste into your group chat.');
+    } catch {
+      setSheet(old => old?.type === receipt.type ? { ...old, manualMessage: text } : old);
     }
   }
 
@@ -1528,13 +1705,13 @@ function App() {
               </div>
 
               {organiserMode && (
-                <div className="organiser-active-panel">
+                <div className="organiser-active-panel" style={{ flexWrap: 'wrap' }}>
                   <div className="organiser-active-copy">
-                    <div class="organiserModeHeader">
+                    <div className="organiserModeHeader">
                     <ShieldCheck size={20}/>
                       <h2>Organiser mode enabled</h2>
                       </div>
-                      <span>You can remove players and cancel your {contributionCourts} contributed {pluralWord(contributionCourts, 'court')}.</span>
+                      <span>You can remove players and manage your {contributionCourts} contributed {pluralWord(contributionCourts, 'court')}.</span>
                   </div>
 
                   <button
@@ -1545,6 +1722,19 @@ function App() {
                     <LogOut size={15}/>
                     Exit
                   </button>
+
+                  <div style={{ display: 'grid', gap: 10, width: '100%' }}>
+                    <button type="button" className="secondary-button"
+                      style={{ width: '100%', justifyContent: 'center', minHeight: 44, opacity: editLockReason ? 0.6 : 1 }}
+                      disabled={!!editLockReason} onClick={openEventEditor}>
+                      {editLockReason ? <Lock size={16}/> : <Pencil size={16}/>} Edit event details
+                    </button>
+                    {editLockReason && <span style={{ fontSize: 13, color: '#52645a' }}>{editLockReason}</span>}
+                    <button type="button" className="primary-button" onClick={openCourtManagement}
+                      style={{ width: '100%' }}>
+                      <Users size={18}/> Manage my courts
+                    </button>
+                  </div>
 
                   <div className="organiser-cancel-section">
                     <div className="organiser-cancel-copy">
@@ -1993,9 +2183,14 @@ function App() {
             sheet.type === 'remove'
               ? (sheet.own ? 'Cancel your booking?' : 'Remove player?')
               : sheet.type === 'cancel' ? `Cancel your ${pluralWord(sheet.courts, 'court')}?`
+              : sheet.type === 'manage-courts' ? 'Manage my courts'
+              : sheet.type === 'edit-event' ? 'Edit event details'
+              : sheet.type === 'event-edit-result' ? 'Event details updated'
+              : sheet.type === 'court-increase-result' ? 'Courts added successfully'
               : sheet.type === 'cancellation-result'
                 ? (sheet.result.event_cancelled ? 'Event cancelled'
                   : sheet.result.removed_count > 0 ? 'This event was full'
+                  : sheet.reduction ? 'Your court contribution has been updated'
                   : `Your ${pluralWord(sheet.result.cancelled_courts, 'court')} ${sheet.result.cancelled_courts === 1 ? 'has' : 'have'} been cancelled`)
               : sheet.type === 'organiser' ? 'Enter organiser key'
               : sheet.type === 'share' ? 'Share event'
@@ -2053,7 +2248,7 @@ function App() {
                   ? 'There are no courts remaining, so the entire event has been cancelled. Please let the group know.'
                   : sheet.result.removed_count > 0
                     ? "The cancellation of your contributed courts means we're now over capacity for this event. Some players have lost their spots — players who joined first have kept theirs, subject to their chosen playing times. Inform the group to check whether they’re still on the list."
-                    : `Your contribution has been cancelled. The session is still going ahead with ${sheet.result.remaining_courts} ${pluralWord(sheet.result.remaining_courts, 'court')}. No players have lost their spots.`}
+                    : `${sheet.reduction ? 'Your court contribution has been reduced.' : 'Your contribution has been cancelled.'} The session is still going ahead with ${sheet.result.remaining_courts} ${pluralWord(sheet.result.remaining_courts, 'court')}. No players have lost their spots.`}
               </p>
               {sheet.result.removed_count > 0 && (
                 <p className="court-sheet-copy">
@@ -2063,6 +2258,117 @@ function App() {
               <div className="court-sheet-actions single">
                 <button type="button" className="primary-button" disabled={sheetBusy}
                   onClick={() => shareCancellation(sheet)}>
+                  <Share2 size={18}/> Let the group know
+                </button>
+              </div>
+              {sheet.manualMessage && (
+                <textarea className="court-sheet-share" value={sheet.manualMessage}
+                  readOnly rows={6} onFocus={e => e.target.select()}/>
+              )}
+            </>
+          )}
+
+          {sheet.type === 'manage-courts' && (() => {
+            const event = active?.id === sheet.event.id ? active : sheet.event;
+            const otherCourts = Math.max(0, event.courts - contributionCourts);
+            const maxOwn = Math.max(contributionCourts, (LOCATIONS[event.location] || 0) - otherCourts);
+            const total = otherCourts + sheet.courts;
+            const previous = counts(event).cap;
+            const cap = counts({ ...event, courts: total }).cap;
+            const reducing = sheet.courts < sheet.originalCourts;
+            const stale = contributionCourts !== sheet.originalCourts;
+            const c = counts(event);
+            return (
+              <form className="court-sheet-form" onSubmit={e => {
+                e.preventDefault();
+                handleSheetAction(() => resizeCourts(sheet));
+              }}>
+                <p className="court-sheet-copy">
+                  Change only the courts you have personally booked. Changes on this website do not book or cancel courts in the Places Leisure app.
+                </p>
+                <label>Your contributed courts</label>
+                <div className="court-options">
+                  {Array.from({ length: maxOwn }, (_, i) => i + 1).map(n => (
+                    <button type="button" key={n} disabled={sheetBusy || stale}
+                      className={n === sheet.courts ? 'court-option active' : 'court-option'}
+                      aria-pressed={n === sheet.courts}
+                      onClick={() => setSheet(old => ({ ...old, courts: n }))}>{n}</button>
+                  ))}
+                </div>
+                <div className="capacity-note"><Users size={18}/>
+                  <span><strong>{total} {pluralWord(total, 'court')} · {cap}-player capacity</strong></span>
+                </div>
+                {reducing && <p className="court-sheet-copy" style={{ color: '#a53636' }}>
+                  {c.first > cap || c.second > cap
+                    ? 'This reduction will remove bookings that no longer fit. Players who joined first retain priority for their chosen playing times.'
+                    : 'Reducing your courts lowers available capacity. Other organisers’ courts remain unchanged.'}
+                </p>}
+                {!reducing && cap > previous && <p className="court-sheet-copy">
+                  This increases capacity by {cap - previous} {pluralWord(cap - previous, 'space')} at any one time.
+                </p>}
+                {stale && <p className="court-sheet-error">Your contribution has changed. Close this window and try again.</p>}
+                <div className="court-sheet-actions single">
+                  <button type="submit" className="primary-button"
+                    disabled={sheetBusy || stale || sheet.courts === sheet.originalCourts}>
+                    <Check size={18}/> {sheetBusy ? 'Saving…' : 'Save changes'}
+                  </button>
+                </div>
+              </form>
+            );
+          })()}
+
+          {sheet.type === 'edit-event' && (
+            <form className="court-sheet-form" onSubmit={e => {
+              e.preventDefault();
+              handleSheetAction(() => saveEventDetails(sheet));
+            }}>
+              <p className="court-sheet-copy">You can change these details while no other players or organisers have committed. Update your actual court booking in the Places Leisure app first.</p>
+              <label>Date
+                <input type="date" min={ukDateKey()} value={sheet.draft.event_date} required disabled={sheetBusy}
+                  onChange={e => setSheet(old => ({ ...old, draft: { ...old.draft, event_date: e.target.value } }))}/>
+              </label>
+              <div className="form-row">
+                <label>From
+                  <input type="time" value={sheet.draft.start_time} required disabled={sheetBusy}
+                    onChange={e => setSheet(old => ({ ...old, draft: { ...old.draft, start_time: e.target.value } }))}/>
+                </label>
+                <label>Until
+                  <input type="time" value={sheet.draft.end_time} required disabled={sheetBusy}
+                    onChange={e => setSheet(old => ({ ...old, draft: { ...old.draft, end_time: e.target.value } }))}/>
+                </label>
+              </div>
+              <label>Location
+                <select value={sheet.draft.location} disabled={sheetBusy}
+                  onChange={e => setSheet(old => ({ ...old, draft: { ...old.draft, location: e.target.value } }))}>
+                  {Object.keys(LOCATIONS).map(name => <option key={name} value={name}>{name}</option>)}
+                </select>
+              </label>
+              {editLockReason && <p className="court-sheet-error">{editLockReason}</p>}
+              <div className="court-sheet-actions single">
+                <button type="submit" className="primary-button"
+                  disabled={sheetBusy || !!editLockReason || sameEventSchedule(sheet.event, sheet.draft)}>
+                  <Check size={18}/> {sheetBusy ? 'Saving…' : 'Save changes'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {(sheet.type === 'court-increase-result' || sheet.type === 'event-edit-result') && (
+            <>
+              <p className="court-sheet-copy">
+                {sheet.type === 'event-edit-result'
+                  ? 'The session details have been updated. Please let the group know and update any existing calendar entries. The event link and organiser key remain the same.'
+                  : `The session now has ${sheet.result.remaining_courts} ${pluralWord(sheet.result.remaining_courts, 'court')} and capacity for ${sheet.result.new_capacity} players at any one time. All existing bookings have been kept.`}
+              </p>
+              {sheet.type === 'event-edit-result' && (
+                <div className="court-sheet-event">
+                  <p>{fmtDate(sheet.event.event_date)}</p>
+                  <p>{sheet.event.start_time.slice(0, 5)} – {sheet.event.end_time.slice(0, 5)} · {sheet.event.location}</p>
+                </div>
+              )}
+              <div className="court-sheet-actions single">
+                <button type="button" className="primary-button" disabled={sheetBusy}
+                  onClick={() => shareManagementUpdate(sheet)}>
                   <Share2 size={18}/> Let the group know
                 </button>
               </div>
