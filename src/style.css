@@ -851,6 +851,12 @@ footer span:first-child {
   font-weight: 600;
 }
 
+.organiser-active-panel h2, .organiser-active-panel span {
+    color: #222;
+    opacity: 1;
+}
+.or
+
 .organiser-exit-button:hover {
 
   background: #222;
