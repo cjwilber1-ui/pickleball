@@ -1298,7 +1298,7 @@ code {
 
 .capacity-note.book-courts {
     flex-direction: column;
-    gap: 0;
+    gap: 12px!important;
     background: #eff5ef;
     border: 2px solid #1a593f;
 }
@@ -1317,6 +1317,7 @@ code {
 
 .capacity-note.book-courts p {
     color: #222;
+  margin: 0;
 }
 
 .capacity-note.book-courts svg {
