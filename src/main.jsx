@@ -95,6 +95,10 @@ const mins = t => {
 
 const duration = e => mins(e.end_time) - mins(e.start_time);
 
+// Use the singular noun only for exactly one, including numeric strings.
+const pluralWord = (count, singular, plural = singular + 's') =>
+  Number(count) === 1 ? singular : plural;
+
 const counts = e => {
   const first = e.bookings.filter(
     b => b.slot === 'full' || b.slot === 'first'
@@ -702,7 +706,7 @@ function App() {
     const weekday = date.toLocaleDateString('en-GB', { weekday: 'long' });
     const month = date.toLocaleDateString('en-GB', { month: 'long' });
     const shareDate = `${weekday} ${day}${suffix} ${month}`;
-    const courtLabel = Number(e.courts) === 1 ? 'court' : 'courts';
+    const courtLabel = pluralWord(e.courts, 'court');
 
     const message =
       `I've booked ${e.courts} ${courtLabel} on ${shareDate} at ${e.location} between ${e.start_time.slice(0, 5)} - ${e.end_time.slice(0, 5)}, let me know if you want to join:`;
@@ -769,7 +773,7 @@ function App() {
       requestedCourts < 1 ||
       requestedCourts > maxCourts
     ) {
-      toast(`You can select between 1 and ${maxCourts} courts at ${form.location}.`);
+      toast(`You can select between 1 and ${maxCourts} ${pluralWord(maxCourts, 'court')} at ${form.location}.`);
       return;
     }
 
@@ -832,7 +836,7 @@ function App() {
         if (existing) {
           if (existing.courts + requestedCourts > maxCourts) {
             toast(
-              `This session already has ${existing.courts} courts. You can only add ${maxCourts - existing.courts} more.`
+              `This session already has ${existing.courts} ${pluralWord(existing.courts, 'court')}. ${maxCourts - existing.courts > 0 ? `You can only add ${maxCourts - existing.courts} more ${pluralWord(maxCourts - existing.courts, 'court')}.` : 'No more courts can be added.'}`
             );
             return;
           }
@@ -1175,7 +1179,7 @@ function App() {
               <span><MapPin/>{active.location}</span>
               <span>
                 <Users/>
-                {active.courts} courts · {activeCapacity.cap} capacity
+                {active.courts} {pluralWord(active.courts, 'court')} · {activeCapacity.cap} capacity
               </span>
             </div>
 
@@ -1185,7 +1189,7 @@ function App() {
                 <strong>
                   {Math.max(0, activeCapacity.cap - activeCapacity.first)}
                   <small>
-                    {firstHalfFull ? ' fully booked' : ' spaces left'}
+                    {' ' + pluralWord(Math.max(0, activeCapacity.cap - activeCapacity.first), 'space') + ' left'}
                   </small>
                 </strong>
                 <div className="meter">
@@ -1203,7 +1207,7 @@ function App() {
                 <strong>
                   {Math.max(0, activeCapacity.cap - activeCapacity.second)}
                   <small>
-                    {secondHalfFull ? ' fully booked' : ' spaces left'}
+                    {' ' + pluralWord(Math.max(0, activeCapacity.cap - activeCapacity.second), 'space') + ' left'}
                   </small>
                 </strong>
                 <div className="meter">
@@ -1504,7 +1508,7 @@ function App() {
 
                       <div className="card-bottom">
                         <span>
-                          <Users size={15}/>{e.courts} courts
+                          <Users size={15}/>{e.courts} {pluralWord(e.courts, 'court')}
                         </span>
 
                         <strong className={isFull ? 'full' : ''}>
@@ -1512,7 +1516,7 @@ function App() {
                             ? 'Full'
                             : firstFull || secondFull
                               ? 'Half session available'
-                              : `${c.available} spaces available`}
+                              : `${c.available} ${pluralWord(c.available, 'space')} available`}
                         </strong>
                       </div>
 
@@ -1704,7 +1708,7 @@ function App() {
               <div className="capacity-note">
                 <Users size={16}/>
                 <span>
-                  Up to <strong>{Number(form.courts) * 5} players</strong> at any one time
+                  Up to <strong>{Number(form.courts) * 5} {pluralWord(Number(form.courts) * 5, 'player')}</strong> at any one time
                 </span>
               </div>
 
@@ -1731,7 +1735,7 @@ function App() {
                 </div>
                 <h2>
                   {createdEvent.merged
-                    ? 'Courts added successfully'
+                    ? `${pluralWord(createdEvent.courts, 'Court', 'Courts')} added successfully`
                     : 'Event created successfully'}
                 </h2>
               </div>
@@ -1743,7 +1747,7 @@ function App() {
 
             <p>
               {createdEvent.merged
-                ? `Your ${createdEvent.courts} additional court${createdEvent.courts === 1 ? '' : 's'} have been added to the existing ${createdEvent.location} session.`
+                ? `Your ${createdEvent.courts} additional ${pluralWord(createdEvent.courts, 'court')} ${pluralWord(createdEvent.courts, 'has', 'have')} been added to the existing ${createdEvent.location} session.`
                 : `Your ${createdEvent.location} session is ready to go.`}
             </p>
 
