@@ -746,7 +746,7 @@ function App() {
     !!activeCapacity && activeCapacity.second >= activeCapacity.cap;
 
   const eventIsFull =
-    !!active && firstHalfFull && secondHalfFull;
+    !!active && (supportsHalfSessions ? firstHalfFull && secondHalfFull : firstHalfFull || secondHalfFull);
 
   useEffect(() => {
     if (!active || !activeCapacity) return;
@@ -1750,43 +1750,65 @@ function App() {
               </span>
             </div>
 
-            <div className="capacity-grid">
-              <div className={`capacity-card ${firstHalfFull ? 'capacity-full' : ''}`}>
-                <span>First half</span>
-                <strong>
-                  {Math.max(0, activeCapacity.cap - activeCapacity.first)}
-                  <small>
-                    {' ' + pluralWord(Math.max(0, activeCapacity.cap - activeCapacity.first), 'space') + ' left'}
-                  </small>
-                </strong>
-                <div className="meter">
-                  <i
-                    className={firstHalfFull ? 'meter-full' : ''}
-                    style={{
-                      width: `${Math.min(100, activeCapacity.first / activeCapacity.cap * 100)}%`
-                    }}
-                  />
+            {supportsHalfSessions ? (
+              <div className="capacity-grid">
+                <div className={`capacity-card ${firstHalfFull ? 'capacity-full' : ''}`}>
+                  <span>First half</span>
+                  <strong>
+                    {Math.max(0, activeCapacity.cap - activeCapacity.first)}
+                    <small>
+                      {' ' + pluralWord(Math.max(0, activeCapacity.cap - activeCapacity.first), 'space') + ' left'}
+                    </small>
+                  </strong>
+                  <div className="meter">
+                    <i
+                      className={firstHalfFull ? 'meter-full' : ''}
+                      style={{
+                        width: `${Math.min(100, activeCapacity.first / activeCapacity.cap * 100)}%`
+                      }}
+                    />
+                  </div>
                 </div>
-              </div>
 
-              <div className={`capacity-card ${secondHalfFull ? 'capacity-full' : ''}`}>
-                <span>Second half</span>
-                <strong>
-                  {Math.max(0, activeCapacity.cap - activeCapacity.second)}
-                  <small>
-                    {' ' + pluralWord(Math.max(0, activeCapacity.cap - activeCapacity.second), 'space') + ' left'}
-                  </small>
-                </strong>
-                <div className="meter">
-                  <i
-                    className={secondHalfFull ? 'meter-full' : ''}
-                    style={{
-                      width: `${Math.min(100, activeCapacity.second / activeCapacity.cap * 100)}%`
-                    }}
-                  />
+                <div className={`capacity-card ${secondHalfFull ? 'capacity-full' : ''}`}>
+                  <span>Second half</span>
+                  <strong>
+                    {Math.max(0, activeCapacity.cap - activeCapacity.second)}
+                    <small>
+                      {' ' + pluralWord(Math.max(0, activeCapacity.cap - activeCapacity.second), 'space') + ' left'}
+                    </small>
+                  </strong>
+                  <div className="meter">
+                    <i
+                      className={secondHalfFull ? 'meter-full' : ''}
+                      style={{
+                        width: `${Math.min(100, activeCapacity.second / activeCapacity.cap * 100)}%`
+                      }}
+                    />
+                  </div>
                 </div>
               </div>
-            </div>
+            ) : (
+              <div className="capacity-grid" style={{ gridTemplateColumns: '1fr' }}>
+                <div className={`capacity-card ${eventIsFull ? 'capacity-full' : ''}`}>
+                  <span>Full session</span>
+                  <strong>
+                    {Math.max(0, activeCapacity.available)}
+                    <small>
+                      {' ' + pluralWord(Math.max(0, activeCapacity.available), 'space') + ' left'}
+                    </small>
+                  </strong>
+                  <div className="meter">
+                    <i
+                      className={eventIsFull ? 'meter-full' : ''}
+                      style={{
+                        width: `${Math.min(100, Math.max(activeCapacity.first, activeCapacity.second) / activeCapacity.cap * 100)}%`
+                      }}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
 
             <section className="panel join-panel">
               {eventIsFull ? (
@@ -2070,7 +2092,8 @@ function App() {
                   const c = counts(e);
                   const firstFull = c.first >= c.cap;
                   const secondFull = c.second >= c.cap;
-                  const isFull = firstFull && secondFull;
+                  const hasHalfSessions = duration(e) >= 120;
+                  const isFull = hasHalfSessions ? firstFull && secondFull : firstFull || secondFull;
 
                   return (
                     <article
@@ -2094,40 +2117,55 @@ function App() {
                         <strong className={isFull ? 'full' : ''}>
                           {isFull
                             ? 'Full'
-                            : firstFull || secondFull
+                            : hasHalfSessions && (firstFull || secondFull)
                               ? 'Half session available'
                               : `${c.available} ${pluralWord(c.available, 'space')} available`}
                         </strong>
                       </div>
 
-                      <div className="dual-meter">
-                        <div className="dual-meter-track">
-                          <i
-                            className={firstFull ? 'meter-full' : ''}
-                            style={{
-                              width: `${Math.min(100, c.first / c.cap * 100)}%`
-                            }}
-                          />
-                        </div>
+                      {hasHalfSessions ? (
+                        <>
+                          <div className="dual-meter">
+                            <div className="dual-meter-track">
+                              <i
+                                className={firstFull ? 'meter-full' : ''}
+                                style={{
+                                  width: `${Math.min(100, c.first / c.cap * 100)}%`
+                                }}
+                              />
+                            </div>
 
-                        <div className="dual-meter-track">
-                          <i
-                            className={secondFull ? 'meter-full' : ''}
-                            style={{
-                              width: `${Math.min(100, c.second / c.cap * 100)}%`
-                            }}
-                          />
-                        </div>
-                      </div>
+                            <div className="dual-meter-track">
+                              <i
+                                className={secondFull ? 'meter-full' : ''}
+                                style={{
+                                  width: `${Math.min(100, c.second / c.cap * 100)}%`
+                                }}
+                              />
+                            </div>
+                          </div>
 
-                      <div className="meter-labels">
-                        <span className={firstFull ? 'capacity-label-full' : ''}>
-                          1st half: {Math.max(0, c.cap - c.first)} free
-                        </span>
-                        <span className={secondFull ? 'capacity-label-full' : ''}>
-                          2nd half: {Math.max(0, c.cap - c.second)} free
-                        </span>
-                      </div>
+                          <div className="meter-labels">
+                            <span className={firstFull ? 'capacity-label-full' : ''}>
+                              1st half: {Math.max(0, c.cap - c.first)} free
+                            </span>
+                            <span className={secondFull ? 'capacity-label-full' : ''}>
+                              2nd half: {Math.max(0, c.cap - c.second)} free
+                            </span>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="dual-meter">
+                          <div className="dual-meter-track" style={{ flex: '1 1 100%', width: '100%' }}>
+                            <i
+                              className={isFull ? 'meter-full' : ''}
+                              style={{
+                                width: `${Math.min(100, Math.max(c.first, c.second) / c.cap * 100)}%`
+                              }}
+                            />
+                          </div>
+                        </div>
+                      )}
                     </article>
                   );
                 })}
