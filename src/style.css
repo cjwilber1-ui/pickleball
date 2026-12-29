@@ -805,10 +805,10 @@ footer span:first-child {
   gap: 12px;
   padding: 14px;
   margin: 16px 0;
-  border: 1px solid #b8d8c5;
   border-radius: 12px;
-  background: #f0f8f3;
   flex-wrap: wrap;
+   background: #fff;
+  border: 2px solid #1b5a40;
 }
 
 .organiser-active-copy {
@@ -834,15 +834,27 @@ footer span:first-child {
 }
 
 .organiser-exit-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  border: 0;
-  background: transparent;
-  color: #52645a;
-  font-size: 16px;
-  cursor: pointer;
-  white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: #fff;
+    color: #222;
+    font-size: 16px;
+    cursor: pointer;
+    white-space: nowrap;
+    margin: 0 auto;
+    border: 1px solid #222;
+    padding: 10px 14px;
+    border-radius: 10px;
+    width: 100%;
+    justify-content: center;
+  font-weight: 600;
+}
+
+.organiser-exit-button:hover {
+
+  background: #222;
+  color: #fff;
 }
 
 .organiser-remove-button {
@@ -915,31 +927,36 @@ footer span:first-child {
 }
 
 .cancel-event-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  flex-shrink: 0;
-  padding: 10px 14px;
-  border: 1px solid #dc6b6b;
-  border-radius: 8px;
-  background: transparent;
-  color: #c74747;
-  font: inherit;
-  font-size: 16px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.2s ease, color 0.2s ease;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    flex-shrink: 0;
+    padding: 10px 14px;
+    background: #bd3233;
+    border-radius: 8px;
+    color: #fff;
+    border: 0;
+    font: inherit;
+    font-size: 16px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background .2s ease, color .2s ease;
 }
 
 .cancel-event-button:hover {
-  background: #c74747;
+  background: #7d1414;
   color: white;
 }
 
 .cancel-event-button:disabled {
   opacity: 0.55;
   cursor: not-allowed;
+}
+
+.cancel-event-button:hover {
+  background: #7d1414;
+  color: white;
 }
 
 @media (max-width: 600px) {
