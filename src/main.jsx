@@ -202,6 +202,56 @@ function sameEventSchedule(a, b) {
 const tokenKey = id => `court-booking-token-${id}`;
 const organiserKey = id => `court-organiser-${id}`;
 
+// Temporary, one-off transfer for Jamie Booth. Remove after 2 January 2027.
+// The server verifies the existing booking credentials; names alone never
+// grant access. Neither the organiser nor anyone else needs to see the token.
+async function syncJamieBooking(loadedEvents) {
+  const targetId = '06836998-b6d6-4854-a9de-7e20bedb2c8e';
+  const sourceIds = [
+    'ea1a5b9a-e70c-4445-81c4-743458ce5e06',
+    '27dafc76-687c-4c64-96ad-c59201fcad77'
+  ];
+
+  const event = loadedEvents.find(e => e.public_code === '99C3QB' &&
+    e.bookings.some(b => b.id === targetId));
+  if (!event || eventHasEnded(event)) return;
+  const target = event.bookings.find(b => b.id === targetId);
+  const transferred = target.player_name.trim().toLowerCase() === 'jamie booth';
+  if (!transferred && target.player_name.trim().toLowerCase() !== 'jamie') return;
+
+  try {
+    const sourceTokens = sourceIds.map(id => localStorage.getItem(tokenKey(id))).filter(Boolean);
+    const existingToken = localStorage.getItem(tokenKey(targetId));
+    // A previously synced browser has no further work to do.
+    if (transferred && existingToken && sourceTokens.includes(existingToken)) return;
+
+    const candidates = [...new Set([
+      ...sourceTokens,
+      ...(transferred && existingToken ? [existingToken] : [])
+    ])];
+    let invalidOldToken = false;
+    for (const token of candidates) {
+      const { data, error } = await supabase.rpc('claim_jamie_booking', { p_token: token });
+      if (error) continue;
+      if (data === true) {
+        localStorage.setItem(tokenKey(targetId), token);
+        target.player_name = 'Jamie Booth';
+        return;
+      }
+      if (transferred && token === existingToken && data === false) invalidOldToken = true;
+    }
+
+    // Once the transfer is visible, remove the original browser's revoked token
+    // so it does not incorrectly display the You're in! badge.
+    if (invalidOldToken && localStorage.getItem(tokenKey(targetId)) === existingToken) {
+      localStorage.removeItem(tokenKey(targetId));
+    }
+  } catch {
+    // No effect on normal bookings if storage or the temporary RPC is unavailable.
+  }
+}
+
+
 // Public links use a short code; database operations still use the UUID.
 function eventReferenceFromUrl() {
   const match = window.location.pathname.match(/^\/e\/([2-9A-HJ-NP-Z]{6})\/?$/i);
@@ -859,6 +909,7 @@ function App() {
       ...e,
       bookings: (bookingRows || []).filter(b => b.event_id === e.id)
     }));
+    await syncJamieBooking(loadedEvents);
     setEvents(loadedEvents);
     setLoading(false);
     return loadedEvents;
