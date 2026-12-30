@@ -1914,7 +1914,6 @@ function App() {
             ) : (
               <div className="capacity-grid" style={{ gridTemplateColumns: '1fr' }}>
                 <div className={`capacity-card ${eventIsFull ? 'capacity-full' : ''}`}>
-                  <span>Full session</span>
                   <strong>
                     {Math.max(0, activeCapacity.available)}
                     <small>
@@ -2060,13 +2059,15 @@ function App() {
 
                       <div className="player-info">
                         <strong>{b.player_name}</strong>
-                        <span>
-                          {b.slot === 'full'
-                            ? 'Entire session'
-                            : b.slot === 'first'
-                              ? 'First half'
-                              : 'Second half'}
-                        </span>
+                        {supportsHalfSessions && (
+                          <span>
+                            {b.slot === 'full'
+                              ? 'Entire session'
+                              : b.slot === 'first'
+                                ? 'First half'
+                                : 'Second half'}
+                          </span>
+                        )}
                       </div>
 
                       {(organiserMode || !!localStorage.getItem(tokenKey(b.id))) && (
