@@ -1329,13 +1329,10 @@ function App() {
       return;
     }
 
-    if (join.slot !== 'full' && duration(active) < 120) {
-      toast('Half-session bookings need an event of at least 2 hours.');
-      return;
-    }
-
     const c = counts(active);
-    const slot = join.slot;
+    // Short sessions have only one booking type, even if the previous
+    // event's half-session selection is still in React state.
+    const slot = duration(active) >= 120 ? join.slot : 'full';
 
     if (
       (slot === 'full' && (c.first >= c.cap || c.second >= c.cap)) ||
@@ -1968,29 +1965,29 @@ function App() {
                       />
                     </label>
 
-                    <label>How long are you playing?</label>
+                    {supportsHalfSessions && (
+                      <>
+                        <label>How long are you playing?</label>
 
-                    <div className="slot-options">
-                      <button
-                        type="button"
-                        disabled={firstHalfFull || secondHalfFull}
-                        className={[
-                          'slot',
-                          join.slot === 'full' ? 'selected' : '',
-                          firstHalfFull || secondHalfFull ? 'slot-full' : ''
-                        ].filter(Boolean).join(' ')}
-                        onClick={() => setJoin({ ...join, slot: 'full' })}
-                      >
-                        <strong>Full session</strong>
-                        <span>
-                          {firstHalfFull || secondHalfFull
-                            ? 'Unavailable'
-                            : `${active.start_time.slice(0, 5)} – ${active.end_time.slice(0, 5)}`}
-                        </span>
-                      </button>
+                        <div className="slot-options">
+                          <button
+                            type="button"
+                            disabled={firstHalfFull || secondHalfFull}
+                            className={[
+                              'slot',
+                              join.slot === 'full' ? 'selected' : '',
+                              firstHalfFull || secondHalfFull ? 'slot-full' : ''
+                            ].filter(Boolean).join(' ')}
+                            onClick={() => setJoin({ ...join, slot: 'full' })}
+                          >
+                            <strong>Full session</strong>
+                            <span>
+                              {firstHalfFull || secondHalfFull
+                                ? 'Unavailable'
+                                : `${active.start_time.slice(0, 5)} – ${active.end_time.slice(0, 5)}`}
+                            </span>
+                          </button>
 
-                      {supportsHalfSessions && (
-                        <>
                           <button
                             type="button"
                             disabled={firstHalfFull}
@@ -2026,9 +2023,9 @@ function App() {
                                 : `${addHour(active.start_time)} – ${active.end_time.slice(0, 5)}`}
                             </span>
                           </button>
-                        </>
-                      )}
-                    </div>
+                        </div>
+                      </>
+                    )}
 
                     <button className="primary-button" type="submit" disabled={bookingInProgress}>
                       <Plus size={18}/> {bookingInProgress ? 'Adding you…' : 'Add me to the list'}
