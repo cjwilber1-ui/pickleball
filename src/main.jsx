@@ -6,6 +6,7 @@ import {
   Share2, X, Check, Copy, ShieldCheck, LogOut, CalendarX, CalendarPlus, Lock, Pencil
 } from 'lucide-react';
 import './style.css';
+import { Analytics } from '@vercel/analytics/react';
 
 const url = import.meta.env.VITE_SUPABASE_URL;
 const anon = import.meta.env.VITE_SUPABASE_ANON_KEY;
@@ -2924,4 +2925,9 @@ function addHour(t) {
   return `${String((h + 1) % 24).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
-createRoot(document.getElementById('root')).render(<App/>);
+createRoot(document.getElementById('root')).render(
+  <>
+    <App />
+    <Analytics />
+  </>
+);
