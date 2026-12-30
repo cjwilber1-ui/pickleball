@@ -130,6 +130,41 @@ const counts = e => {
   };
 };
 
+// A session can have an unavailable booking option even when another is open.
+function availableBookingSlots(event) {
+  const c = counts(event);
+  return {
+    full: c.first < c.cap && c.second < c.cap,
+    first: duration(event) >= 120 && c.first < c.cap,
+    second: duration(event) >= 120 && c.second < c.cap
+  };
+}
+
+function reopenedBookingSlots(before, afterRemoval, refreshed) {
+  if (!refreshed) return [];
+  const previous = availableBookingSlots(before);
+  const expected = availableBookingSlots(afterRemoval);
+  const current = availableBookingSlots(refreshed);
+  return ['full', 'first', 'second'].filter(slot =>
+    !previous[slot] && expected[slot] && current[slot]);
+}
+
+function bookingCancellationMessage(event, slot, own, cancelledSlot = slot) {
+  const time = `${event.start_time.slice(0, 5)} – ${event.end_time.slice(0, 5)}`;
+  const portionFor = value => value === 'first' ? ' for the first hour'
+    : value === 'second' ? (duration(event) === 120 ? ' for the second hour' : ' for the remainder after the first hour')
+    : '';
+  const portion = portionFor(slot);
+  const cancelledPortion = portionFor(cancelledSlot);
+  const when = `on ${fmtDate(event.event_date)} between ${time} at ${event.location}`;
+  if (own && slot !== cancelledSlot) {
+    return `I can no longer attend ${when}${cancelledPortion ? ' –' + cancelledPortion : ''}. A space is now available${portion}. Book it while you can!`;
+  }
+  return own
+    ? `I can no longer attend ${when}${portion ? ' –' + portion : ''}. Book my space while you can!`
+    : `A space has become available ${when}${portion ? ' –' + portion : ''}. Book the space while you can!`;
+}
+
 function demoContribution(event, token) {
   return (event.organiser_contributions || []).find(c => c.token === token);
 }
@@ -819,17 +854,13 @@ function App() {
       return;
     }
 
-    setEvents(
-      (eventRows || []).map(e => ({
-        ...e,
-        bookings: (bookingRows || []).filter(
-          b => b.event_id === e.id
-        )
-      }))
-    );
-
+    const loadedEvents = (eventRows || []).map(e => ({
+      ...e,
+      bookings: (bookingRows || []).filter(b => b.event_id === e.id)
+    }));
+    setEvents(loadedEvents);
     setLoading(false);
-
+    return loadedEvents;
   }
 
   useEffect(() => {
@@ -1382,6 +1413,12 @@ function App() {
       throw new Error('Only this booking holder or the event organiser can remove this player.');
     }
 
+    // Use the latest rendered lineup, not the snapshot captured when the dialog opened.
+    const before = active;
+    const removedBooking = before.bookings.find(x => x.id === b.id);
+    if (!removedBooking) throw new Error('This player has already been removed.');
+    const afterRemoval = { ...before, bookings: before.bookings.filter(x => x.id !== b.id) };
+
     if (supabase) {
       const { data, error } = await supabase.rpc('remove_booking_contribution_authorised', {
         p_booking_id: b.id,
@@ -1408,7 +1445,23 @@ function App() {
     }
     localStorage.removeItem(tokenKey(b.id));
     toast(ownToken ? 'Your booking has been cancelled.' : `${b.player_name} removed.`);
-    if (supabase) await loadEvents();
+    // Verify availability using the refreshed public data before offering to share.
+    const updated = supabase
+      ? (await loadEvents())?.find(e => e.id === event.id)
+      : afterRemoval;
+    if (!updated || eventHasEnded(updated) ||
+        !eventMatchesReference(updated, eventReferenceFromUrl()) ||
+        updated.bookings.some(x => x.id === b.id)) return;
+
+    const reopened = reopenedBookingSlots(before, afterRemoval, updated);
+    if (reopened.length) {
+      // If only one part remains open after concurrent bookings, advertise that part.
+      const slot = availableBookingSlots(updated)[removedBooking.slot]
+        ? removedBooking.slot
+        : reopened.includes('full') ? 'full' : reopened[0];
+      setSheet({ type: 'booking-cancellation-result', event: updated,
+        slot, cancelledSlot: removedBooking.slot, own: !!ownToken });
+    }
   }
 
   async function cancelEvent(event) {
@@ -1591,6 +1644,27 @@ function App() {
       setSheet({ type: 'event-edit-result', event: updatedEvent });
     }
     if (supabase) await loadEvents();
+  }
+
+  async function shareBookingCancellation(receipt) {
+    const { event, slot, own } = receipt;
+    const link = new URL(eventPath(event), window.location.origin).href;
+    const message = bookingCancellationMessage(event, slot, own, receipt.cancelledSlot);
+    if (typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ text: message, url: link });
+        return;
+      } catch (error) {
+        if (error?.name === 'AbortError') return;
+      }
+    }
+    const text = `${message}\n\n${link}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('Update copied — ready to paste into your group chat.');
+    } catch {
+      setSheet(old => old?.type === 'booking-cancellation-result' ? { ...old, manualMessage: text } : old);
+    }
   }
 
   async function shareManagementUpdate(receipt) {
@@ -2483,6 +2557,7 @@ function App() {
             sheet.type === 'discard-create' ? 'Discard this event?'
               : sheet.type === 'remove'
               ? (sheet.own ? 'Cancel your booking?' : 'Remove player?')
+              : sheet.type === 'booking-cancellation-result' ? 'A space has become available!'
               : sheet.type === 'cancel' ? `Cancel your ${pluralWord(sheet.courts, 'court')}?`
               : sheet.type === 'manage-courts' ? 'Manage my courts'
               : sheet.type === 'edit-event' ? 'Edit event details'
@@ -2525,6 +2600,25 @@ function App() {
                   {sheetBusy ? 'Removing…' : sheet.own ? 'Cancel booking' : 'Remove player'}
                 </button>
               </div>
+            </>
+          )}
+
+          {sheet.type === 'booking-cancellation-result' && (
+            <>
+              <p className="court-sheet-copy">
+                {sheet.own ? 'Your booking has been cancelled.' : 'The player has been removed.'}
+                {' '}A space has become available for someone else to join. Let the group know.
+              </p>
+              <div className="court-sheet-actions single">
+                <button type="button" className="primary-button" disabled={sheetBusy}
+                  onClick={() => shareBookingCancellation(sheet)}>
+                  <Share2 size={18}/> Let the group know
+                </button>
+              </div>
+              {sheet.manualMessage && (
+                <textarea className="court-sheet-share" value={sheet.manualMessage}
+                  readOnly rows={5} aria-label="Share message" onFocus={e => e.target.select()}/>
+              )}
             </>
           )}
 
