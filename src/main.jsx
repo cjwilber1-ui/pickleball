@@ -1,12 +1,12 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { Analytics } from '@vercel/analytics/react';
 import { createClient } from '@supabase/supabase-js';
 import {
   CalendarDays, Clock3, MapPin, Plus, Users, ArrowLeft,
   Share2, X, Check, Copy, ShieldCheck, LogOut, CalendarX, CalendarPlus, Lock, Pencil
 } from 'lucide-react';
 import './style.css';
-import { Analytics } from '@vercel/analytics/react';
 
 const url = import.meta.env.VITE_SUPABASE_URL;
 const anon = import.meta.env.VITE_SUPABASE_ANON_KEY;
@@ -2180,8 +2180,31 @@ function App() {
                         {e.start_time.slice(0, 5)} – {e.end_time.slice(0, 5)}
                       </h3>
 
-                      <div className="card-location">
+                      <div className="card-location" style={{ flexWrap: 'wrap' }}>
                         <MapPin size={15}/>{e.location}
+                        {e.bookings.some(b => {
+                          try {
+                            return !!localStorage.getItem(tokenKey(b.id));
+                          } catch {
+                            return false;
+                          }
+                        }) && (
+                          <span style={{
+                            marginLeft: 'auto',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            padding: '5px 10px',
+                            borderRadius: 20,
+                            background: '#eaf3eb',
+                            color: '#1c5a40',
+                            fontSize: '16px',
+                            fontWeight: 700,
+                            whiteSpace: 'nowrap'
+                          }}>
+                            <Check size={16} aria-hidden="true"/> You're in!
+                          </span>
+                        )}
                       </div>
 
                       <div className="card-bottom">
@@ -2615,6 +2638,8 @@ function App() {
                   onClick={() => shareBookingCancellation(sheet)}>
                   <Share2 size={18}/> Let the group know
                 </button>
+                <button type="button" className="secondary-button" onClick={closeSheet}
+                  disabled={sheetBusy}>No thanks</button>
               </div>
               {sheet.manualMessage && (
                 <textarea className="court-sheet-share" value={sheet.manualMessage}
