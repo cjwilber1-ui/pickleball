@@ -141,6 +141,18 @@ function availableBookingSlots(event) {
   };
 }
 
+// Capacity conflicts are distinct from duplicate names, changed events and
+// connection failures. Preserve those original messages.
+function isBookingCapacityError(error) {
+  return /no (?:more )?spaces? (?:remain|left|available)|(?:event|session|slot) (?:is )?(?:already )?full|fully booked/i
+    .test(error?.message || '');
+}
+
+function bookingSlotBecameUnavailable(previous, current, eventId, slot) {
+  return previous?.eventId === eventId &&
+    previous.slots[slot] === true && current[slot] === false;
+}
+
 function reopenedBookingSlots(before, afterRemoval, refreshed) {
   if (!refreshed) return [];
   const previous = availableBookingSlots(before);
@@ -680,6 +692,9 @@ function App() {
   const [sheetError, setSheetError] = useState('');
   const [keyInput, setKeyInput] = useState('');
   const [bookingInProgress, setBookingInProgress] = useState(false);
+  const bookingPendingRef = useRef(false);
+  const bookingDraftEventRef = useRef(null);
+  const previousBookingAvailabilityRef = useRef(null);
   const sheetActionPending = useRef(false);
   const overviewScrollPosition = useRef(0);
 
@@ -734,6 +749,8 @@ function App() {
       wizardBackPendingRef.current = false;
       const reference = eventReferenceFromUrl();
       const h = window.history.state;
+      bookingDraftEventRef.current = null;
+      previousBookingAvailabilityRef.current = null;
       setSelected(reference);
       setOrganiserToken('');
       setVerifiedOrganiserEventId(null);
@@ -835,38 +852,47 @@ function App() {
     !!active && (supportsHalfSessions ? firstHalfFull && secondHalfFull : firstHalfFull || secondHalfFull);
 
   useEffect(() => {
-    if (!active || !activeCapacity) return;
+    if (!active || !activeCapacity) {
+      previousBookingAvailabilityRef.current = null;
+      return;
+    }
 
-    setJoin(old => {
-      if (!supportsHalfSessions && old.slot !== 'full') return { ...old, slot: 'full' };
-      if (old.slot === 'full' && (firstHalfFull || secondHalfFull)) {
-        if (!firstHalfFull && supportsHalfSessions) {
-          return { ...old, slot: 'first' };
-        }
+    const slots = availableBookingSlots(active);
+    const slot = supportsHalfSessions ? join.slot : 'full';
+    const previous = previousBookingAvailabilityRef.current;
+    previousBookingAvailabilityRef.current = { eventId: active.id, slots };
+    const drafting = bookingDraftEventRef.current === active.id && !!join.name.trim();
 
-        if (!secondHalfFull && supportsHalfSessions) {
-          return { ...old, slot: 'second' };
-        }
+    // Don't mistake the last place taken by this user's own successful RPC
+    // for another player's booking.
+    if (bookingPendingRef.current || bookingInProgress) return;
+
+    if (drafting && bookingSlotBecameUnavailable(previous, slots, active.id, slot)) {
+      if (!sheet && !sheetActionPending.current && eventMatchesReference(active, eventReferenceFromUrl())) {
+        openSheet({ type: 'booking-race', eventId: active.id, slot, availabilityUnknown: false });
       }
+      // Keep their choice and name; they must explicitly choose another time.
+      return;
+    }
 
-      if (old.slot === 'first' && firstHalfFull && supportsHalfSessions) {
-        return { ...old, slot: 'second' };
-      }
-
-      if (old.slot === 'second' && secondHalfFull && supportsHalfSessions) {
-        return { ...old, slot: 'first' };
-      }
-
-      return old;
-    });
+    if (!supportsHalfSessions && join.slot !== 'full') {
+      setJoin(old => ({ ...old, slot: 'full' }));
+    } else if (!drafting && !slots[slot]) {
+      // Keep the convenient default selection only for people browsing,
+      // not someone who is already filling in a booking.
+      const next = ['full', 'first', 'second'].find(value => slots[value]);
+      if (next && next !== join.slot) setJoin(old => ({ ...old, slot: next }));
+    }
   }, [
     active?.id,
     activeCapacity?.first,
     activeCapacity?.second,
     activeCapacity?.cap,
-    firstHalfFull,
-    secondHalfFull,
-    supportsHalfSessions
+    supportsHalfSessions,
+    join.name,
+    join.slot,
+    bookingInProgress,
+    sheet
   ]);
 
   useEffect(() => {
@@ -1150,6 +1176,8 @@ function App() {
   }
 
   function openEvent(eventId) {
+    bookingDraftEventRef.current = null;
+    previousBookingAvailabilityRef.current = null;
     if (!active) overviewScrollPosition.current = window.scrollY;
     setSheet(null);
     setModal(false);
@@ -1164,6 +1192,8 @@ function App() {
   }
 
   function backToOverview() {
+    bookingDraftEventRef.current = null;
+    previousBookingAvailabilityRef.current = null;
     setSheet(null);
     if (window.history.state?.bookingView === 'event') {
       window.history.back();
@@ -1315,7 +1345,8 @@ function App() {
   async function addBooking(ev) {
     ev.preventDefault();
 
-    if (!active || !join.name.trim() || bookingInProgress) return;
+    if (!active || !join.name.trim() || bookingInProgress || bookingPendingRef.current) return;
+    bookingDraftEventRef.current = active.id;
 
     // Recheck at the moment of booking, even between clock updates.
     if (eventHasEnded(active)) {
@@ -1324,22 +1355,12 @@ function App() {
       return;
     }
 
-    if (eventIsFull) {
-      toast('Sorry, this event is full.');
-      return;
-    }
-
-    const c = counts(active);
     // Short sessions have only one booking type, even if the previous
     // event's half-session selection is still in React state.
     const slot = duration(active) >= 120 ? join.slot : 'full';
 
-    if (
-      (slot === 'full' && (c.first >= c.cap || c.second >= c.cap)) ||
-      (slot === 'first' && c.first >= c.cap) ||
-      (slot === 'second' && c.second >= c.cap)
-    ) {
-      toast('Sorry, there are no spaces left for that time.');
+    if (!availableBookingSlots(active)[slot]) {
+      openSheet({ type: 'booking-race', eventId: active.id, slot, availabilityUnknown: false });
       return;
     }
 
@@ -1354,6 +1375,7 @@ function App() {
       return;
     }
 
+    bookingPendingRef.current = true;
     setBookingInProgress(true);
     try {
       const token = crypto.randomUUID();
@@ -1370,7 +1392,21 @@ function App() {
           p_location: active.location
         });
         if (error) {
-          toast(error.message);
+          if (isBookingCapacityError(error)) {
+            let refreshed;
+            try { refreshed = await loadEvents(); } catch { /* keep the draft */ }
+            if (eventMatchesReference(active, eventReferenceFromUrl())) {
+              const updated = refreshed?.find(e => e.id === active.id);
+              if (refreshed && (!updated || eventHasEnded(updated))) {
+                toast('This session is no longer available.');
+              } else {
+                openSheet({ type: 'booking-race', eventId: active.id, slot,
+                  availabilityUnknown: !updated });
+              }
+            }
+          } else {
+            toast(error.message);
+          }
           return;
         }
         localStorage.setItem(tokenKey(data.booking_id), token);
@@ -1386,6 +1422,7 @@ function App() {
         localStorage.setItem(tokenKey(booking.id), token);
       }
 
+      bookingDraftEventRef.current = null;
       setJoin({ name: '', slot: 'full' });
       if (eventMatchesReference(active, eventReferenceFromUrl())) {
         openSheet({ type: 'calendar', event: active, slot, justBooked: true });
@@ -1396,6 +1433,7 @@ function App() {
     } catch (error) {
       toast(error.message || 'Could not complete the booking.');
     } finally {
+      bookingPendingRef.current = false;
       setBookingInProgress(false);
     }
   }
@@ -1955,9 +1993,13 @@ function App() {
                       Your name
                       <input
                         value={join.name}
-                        onChange={e =>
-                          setJoin({ ...join, name: e.target.value })
-                        }
+                        onFocus={() => {
+                          if (join.name.trim()) bookingDraftEventRef.current = active.id;
+                        }}
+                        onChange={e => {
+                          bookingDraftEventRef.current = active.id;
+                          setJoin(old => ({ ...old, name: e.target.value }));
+                        }}
                         maxLength="50"
                         placeholder="Enter your name"
                         required
@@ -2630,6 +2672,7 @@ function App() {
             sheet.type === 'discard-create' ? 'Discard this event?'
               : sheet.type === 'remove'
               ? (sheet.own ? 'Cancel your booking?' : 'Remove player?')
+              : sheet.type === 'booking-race' ? 'Someone beat you to it!'
               : sheet.type === 'booking-cancellation-result' ? 'A space has become available!'
               : sheet.type === 'cancel' ? `Cancel your ${pluralWord(sheet.courts, 'court')}?`
               : sheet.type === 'manage-courts' ? 'Manage my courts'
@@ -2675,6 +2718,43 @@ function App() {
               </div>
             </>
           )}
+
+          {sheet.type === 'booking-race' && (() => {
+            const event = active?.id === sheet.eventId ? active : null;
+            const slots = event && !sheet.availabilityUnknown ? availableBookingSlots(event) : null;
+            const chosenAvailable = !!slots?.[sheet.slot];
+            const options = slots
+              ? (chosenAvailable ? [sheet.slot] : ['full', 'first', 'second'].filter(slot => slots[slot]))
+              : [];
+            return (
+              <>
+                <p className="court-sheet-copy">
+                  {chosenAvailable
+                    ? 'The space you were trying to book was taken, but your chosen time has become available again. You can try again.'
+                    : options.length
+                      ? 'The time you were trying to book is no longer available, but another part of the session has space. Your name has been kept so you can choose a different time.'
+                      : 'Unfortunately, the space you were trying to book is no longer available. Keep an eye out in case a space becomes available.'}
+                </p>
+                <div className="court-sheet-actions single">
+                  {options.map(slot => (
+                    <button type="button" key={slot} className="primary-button"
+                      style={{ fontSize: 16 }}
+                      onClick={() => {
+                        // Choose the alternative only; do not submit on the player's behalf.
+                        setJoin(old => ({ ...old, slot }));
+                        closeSheet();
+                      }}>
+                      {chosenAvailable ? 'Try again' : `Choose ${slot === 'first' ? 'first half' : slot === 'second' ? 'second half' : 'full session'}`}
+                    </button>
+                  ))}
+                  <button type="button"
+                    style={{ fontSize: 16 }}
+                    className={options.length ? 'secondary-button' : 'primary-button'}
+                    onClick={closeSheet}>Got it</button>
+                </div>
+              </>
+            );
+          })()}
 
           {sheet.type === 'booking-cancellation-result' && (
             <>
