@@ -1,6 +1,10 @@
 import { timingSafeEqual } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
-import webpush from 'web-push';
+import { timingSafeEqual } from 'node:crypto';
+import { createClient } from '@supabase/supabase-js';
+import * as webPushModule from 'web-push';
+
+const webpush = webPushModule.default ?? webPushModule;
 
 function authorised(header, secret) {
   if (!secret || secret.length < 32 || typeof header !== 'string') return false;
