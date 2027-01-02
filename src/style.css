@@ -1098,9 +1098,9 @@ code {
 /* Event page: full half capacity cards */
 
 .capacity-card.capacity-full {
-  background: #fff;
-  border-color: var(--capacity-red-border);
+    background: #f8eeee;
 }
+
 
 .capacity-card.capacity-full > span {
   color: var(--capacity-red-dark);
