@@ -8,9 +8,9 @@ import {
 } from 'lucide-react';
 import './style.css';
 import {
-  installMetadata, registerWorker, pushSupport, pushEnabled, getPushPreferences,
+  installMetadata, registerWorker, pushSupport, getPushState, getPushPreferences,
   enablePush, disablePush, savePushPreferences, syncPushBookings, testPush,
-  getPushWatches, setPushWatch
+  setPushWatch
 } from './push.js';
 
 installMetadata();
@@ -705,20 +705,62 @@ function App() {
   const notificationBusyRef = useRef(false);
   const [watchedEvents, setWatchedEvents] = useState([]);
   const [watchBusy, setWatchBusy] = useState(false);
+  const watchBusyRef = useRef(false);
   const installPromptRef = useRef(null);
   const [installAvailable, setInstallAvailable] = useState(false);
-  const watchRefreshRef = useRef(0);
+  const [notificationChecking, setNotificationChecking] = useState(true);
+  const [notificationCheckError, setNotificationCheckError] = useState('');
+  const notificationRefreshRef = useRef(null);
+  const notificationDraftDirty = useRef(false);
+  const notificationSheetOpen = useRef(false);
+  const notificationWatchRef = useRef(null);
+  useEffect(() => {
+    if (sheet?.type !== 'notifications') {
+      notificationSheetOpen.current = false;
+      notificationDraftDirty.current = false;
+      notificationWatchRef.current = null;
+    }
+  }, [sheet?.type]);
+  const eventsForPush = useRef(events);
+  eventsForPush.current = events;
+
 
   useEffect(() => {
     let disposed = false;
-    const refresh = async () => {
-      try {
-        const enabled = await pushEnabled();
-        if (disposed) return;
-        setNotificationsEnabled(enabled);
-        const watches = enabled ? await getPushWatches(supabase) : [];
-        if (!disposed) setWatchedEvents(watches);
-      } catch { /* Offline: leave the last known state alone. */ }
+    let inFlight = null;
+    let lastRefresh = 0;
+    const refresh = (force = false) => {
+      if (disposed || notificationBusyRef.current || watchBusyRef.current || document.visibilityState === 'hidden') return;
+      if (inFlight) return inFlight;
+      if (!force && Date.now() - lastRefresh < 1500) return;
+      lastRefresh = Date.now();
+      setNotificationChecking(true);
+      inFlight = (async () => {
+        try {
+          const state = await getPushState(supabase);
+          if (disposed || !state || notificationBusyRef.current || watchBusyRef.current) return;
+          setNotificationsEnabled(state.enabled);
+          setWatchedEvents(state.watches);
+          if (!notificationDraftDirty.current) {
+            setNotificationPrefs(notificationSheetOpen.current && notificationWatchRef.current && !state.enabled
+              ? {...state.prefs,new_events:false,vacancy:false,courts:false}
+              : state.prefs);
+          }
+          setNotificationCheckError('');
+          if (state.enabled) syncPushBookings(supabase,eventsForPush.current).catch(()=>{});
+        } catch {
+          if (!disposed) setNotificationCheckError('Could not check notification settings. Please try again.');
+        } finally {
+          inFlight = null;
+          if (!disposed) setNotificationChecking(false);
+        }
+      })();
+      return inFlight;
+    };
+    notificationRefreshRef.current = refresh;
+    const onFocus = () => refresh();
+    const onStorage = e => {
+      if (e.key === null || e.key.startsWith('pickleball-push-')) refresh(true);
     };
     const captureInstall = e => {
       e.preventDefault();
@@ -731,20 +773,25 @@ function App() {
       refresh();
     };
     refresh();
-    window.addEventListener('focus', refresh);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('pageshow', onFocus);
+    window.addEventListener('storage', onStorage);
     window.addEventListener('beforeinstallprompt', captureInstall);
     window.addEventListener('appinstalled', installed);
-    document.addEventListener('visibilitychange', refresh);
+    document.addEventListener('visibilitychange', onFocus);
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') refresh();
     }, 60000);
     return () => {
       disposed = true;
       clearInterval(timer);
-      window.removeEventListener('focus', refresh);
+      notificationRefreshRef.current = null;
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('pageshow', onFocus);
+      window.removeEventListener('storage', onStorage);
       window.removeEventListener('beforeinstallprompt', captureInstall);
       window.removeEventListener('appinstalled', installed);
-      document.removeEventListener('visibilitychange', refresh);
+      document.removeEventListener('visibilitychange', onFocus);
     };
   }, []);
   const [keyInput, setKeyInput] = useState('');
@@ -995,11 +1042,6 @@ function App() {
     await syncJamieBooking(loadedEvents);
     setEvents(loadedEvents);
     syncPushBookings(supabase, loadedEvents).catch(() => {});
-    // Watches are one-shot; refresh occasionally, rather than per Realtime message.
-    if (Date.now() - watchRefreshRef.current > 60000) {
-      watchRefreshRef.current = Date.now();
-      getPushWatches(supabase).then(setWatchedEvents).catch(() => {});
-    }
     setLoading(false);
     return loadedEvents;
   }
@@ -1089,20 +1131,25 @@ function App() {
   }
 
   function openNotifications(watchEvent = null) {
+    notificationDraftDirty.current = false;
+    notificationSheetOpen.current = true;
+    notificationWatchRef.current = watchEvent;
     setNotificationFeedback('');
     setNotificationPrefs(watchEvent && !notificationsEnabled
       ? { ...getPushPreferences(),new_events:false,vacancy:false,courts:false }
       : getPushPreferences());
     openSheet({ type: 'notifications', watchEvent });
+    notificationRefreshRef.current?.(true);
   }
 
   async function changeEventWatch(event) {
-    if (watchBusy || notificationBusyRef.current) return;
+    if (watchBusyRef.current || notificationBusyRef.current) return;
     if (!notificationsEnabled) {
       openNotifications(event);
       return;
     }
     const watching = watchedEvents.includes(event.id);
+    watchBusyRef.current = true;
     setWatchBusy(true);
     try {
       setWatchedEvents(await setPushWatch(supabase,event.id,!watching));
@@ -1110,11 +1157,11 @@ function App() {
     } catch (error) {
       toast(error.message || 'Could not change this space alert.');
       if (supabase) loadEvents();
-    } finally { setWatchBusy(false); }
+    } finally { watchBusyRef.current = false; setWatchBusy(false); notificationRefreshRef.current?.(true); }
   }
 
   async function notificationAction(action) {
-    if (notificationBusyRef.current) return;
+    if (notificationBusyRef.current || notificationChecking || notificationCheckError) return;
     notificationBusyRef.current = true;
     setNotificationBusy(true);
     setNotificationFeedback('');
@@ -1122,6 +1169,7 @@ function App() {
       if (action === 'enable') {
         await enablePush(supabase, notificationPrefs, events);
         setNotificationsEnabled(true);
+        notificationDraftDirty.current = false;
         setNotificationFeedback('Notifications enabled.');
         if (sheet?.watchEvent) {
           try {
@@ -1132,12 +1180,19 @@ function App() {
         }
       } else if (action === 'save') {
         await savePushPreferences(supabase,notificationPrefs);
+        notificationDraftDirty.current = false;
         setNotificationFeedback('Your preferences have been saved.');
+        if (sheet?.watchEvent) {
+          setWatchedEvents(await setPushWatch(supabase,sheet.watchEvent.id,true));
+          closeSheet();
+          toast('We’ll notify you when a space becomes available.');
+        }
       } else if (action === 'disable') {
         await disablePush(supabase);
         setNotificationsEnabled(false);
         setWatchedEvents([]);
-        setNotificationFeedback('Notifications switched off on this device.');
+        notificationDraftDirty.current = false;
+        setNotificationFeedback('Notifications switched off for this browser or app.');
       } else if (action === 'test') {
         await testPush(supabase);
         setNotificationFeedback('Test notification requested. It should arrive within a minute or two.');
@@ -1147,6 +1202,7 @@ function App() {
     } finally {
       notificationBusyRef.current = false;
       setNotificationBusy(false);
+      notificationRefreshRef.current?.(true);
     }
   }
 
@@ -1583,6 +1639,9 @@ function App() {
 
   function closeSheet() {
     if (sheetActionPending.current) return;
+    notificationSheetOpen.current = false;
+    notificationDraftDirty.current = false;
+    notificationWatchRef.current = null;
     setSheet(null);
     setSheetError('');
     setKeyInput('');
@@ -2119,7 +2178,7 @@ function App() {
                     </div>
                   </div>
                   {supabase && !active.bookings.some(b => localStorage.getItem(tokenKey(b.id))) && (
-                    <button type="button" className="primary-button" disabled={watchBusy}
+                    <button type="button" className="secondary-button" disabled={watchBusy}
                       style={{width:'100%',justifyContent:'center',fontSize:16,minHeight:48,marginTop:16}}
                       onClick={() => changeEventWatch(active)}>
                       {watchedEvents.includes(active.id) ? <BellOff size={18}/> : <Bell size={18}/>}
@@ -2370,7 +2429,7 @@ function App() {
               </div>
               <button className="secondary-button" style={{fontSize:16,minHeight:44,flexShrink:0}}
                 onClick={() => openNotifications()} aria-label="Notification settings">
-                <Bell size={18}/> Notifications
+                <Bell size={18}/> Notifications{notificationsEnabled && <Check size={16} aria-label="Enabled"/>}
               </button>
             </div>
 
@@ -2857,7 +2916,7 @@ function App() {
                     <strong>Install Pickleball</strong>
                     <p style={{margin:'7px 0 0',fontSize:16}}>
                       {support.ios ? 'On iPhone, tap Share in Safari, then Add to Home Screen. Open Pickleball from its icon to enable notifications (iOS 16.4 or later).'
-                        : 'For an app-like experience, use your browser’s Add to Home screen or Install app option.'}
+                        : 'For an app-like experience, use your browser’s Add to Home screen or Install app option. Settings are shared with the installed app when it uses the same browser subscription.'}
                     </p>
                     {installAvailable && <button type="button" className="secondary-button" style={{fontSize:16,marginTop:12}} onClick={installPickleball}><Download size={18}/> Install app</button>}
                   </div>
@@ -2868,14 +2927,21 @@ function App() {
                   <p className="court-sheet-copy" style={{fontSize:16}}>Notifications are not available in this browser. {support.ios ? 'Open the installed Home Screen app first.' : 'Try a supported browser such as Chrome.'}</p>
                 ) : (
                   <>
-                    <p className="court-sheet-copy" style={{fontSize:16}}>Choose the notifications you want on this device.</p>
+                    <div role="status" style={{borderRadius:10,padding:12,background:notificationsEnabled?'#edf3ee':'#f3f5f3',fontSize:16,color:notificationsEnabled?'#24633d':'#52665a',marginBottom:12}}>
+                      <strong>{notificationChecking?'Checking notifications…':notificationCheckError?'Notification status unavailable':notificationsEnabled?'Notifications enabled':support.permission==='denied'?'Notifications blocked':'Notifications not enabled'}</strong>
+                      <p style={{margin:'6px 0 0',fontSize:16,lineHeight:1.4}}>
+                        {notificationCheckError || (support.permission==='denied'?'Allow notifications for Pickleball in your browser or device settings, then return here.':notificationsEnabled?'Your saved preferences are shared wherever this browser subscription is used.':support.standalone?'Enable notifications for this installed app. Your browser or device may require separate permission.':'Enable notifications for this browser. If your installed app uses a separate subscription, enable them there too.')}
+                      </p>
+                      {notificationCheckError && <button type="button" className="secondary-button" style={{fontSize:16,marginTop:8}} disabled={notificationChecking} onClick={()=>notificationRefreshRef.current?.(true)}>Try again</button>}
+                    </div>
+                    <p className="court-sheet-copy" style={{fontSize:16}}>Choose the notifications you want.</p>
                     <div style={{display:'grid',gap:12,margin:'16px 0'}}>
                       {options.map(([key,caption]) => (
                         <label key={key} style={{display:'flex',flexDirection:'row',alignItems:'center',gap:12,fontSize:16,lineHeight:1.4,color:'#17251f',fontWeight:600}}>
                           <input type="checkbox" checked={notificationPrefs[key] === true}
-                            disabled={notificationBusy}
+                            disabled={notificationBusy || notificationChecking || !!notificationCheckError || support.permission==='denied'}
                             style={{width:23,height:23,flex:'0 0 23px',accentColor:'#1c5a40'}}
-                            onChange={e=>setNotificationPrefs(old=>({...old,[key]:e.target.checked}))}/>
+                            onChange={e=>{notificationDraftDirty.current=true;setNotificationPrefs(old=>({...old,[key]:e.target.checked}));}}/>
                           {caption}
                         </label>
                       ))}
@@ -2894,15 +2960,15 @@ function App() {
                     )}
                     {notificationFeedback && <p role="status" style={{fontSize:16,lineHeight:1.4}}>{notificationFeedback}</p>}
                     <div className="court-sheet-actions single">
-                      <button type="button" className="primary-button" disabled={notificationBusy}
+                      <button type="button" className="primary-button" disabled={notificationBusy || notificationChecking || !!notificationCheckError || support.permission==='denied'}
                         style={{fontSize:16,minHeight:48}}
                         onClick={()=>notificationAction(notificationsEnabled?'save':'enable')}>
-                        <Bell size={18}/>{notificationBusy?'Please wait…':notificationsEnabled?'Save preferences':'Enable notifications'}
+                        <Bell size={18}/>{notificationBusy?'Please wait…':notificationChecking?'Checking…':notificationsEnabled?(sheet.watchEvent?'Notify me':'Save preferences'):'Enable notifications'}
                       </button>
                       {notificationsEnabled && <>
-                        <button type="button" className="secondary-button" disabled={notificationBusy}
+                        <button type="button" className="secondary-button" disabled={notificationBusy || notificationChecking || !!notificationCheckError}
                           style={{fontSize:16,minHeight:44}} onClick={()=>notificationAction('test')}>Send a test notification</button>
-                        <button type="button" className="secondary-button" disabled={notificationBusy}
+                        <button type="button" className="secondary-button" disabled={notificationBusy || notificationChecking || !!notificationCheckError}
                           style={{fontSize:16,minHeight:44}} onClick={()=>notificationAction('disable')}>Turn off notifications</button>
                       </>}
                     </div>
