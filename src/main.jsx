@@ -2958,6 +2958,18 @@ function App() {
                         ))}
                       </div>
                     )}
+                    {notificationsEnabled && (
+  <div className="notification-warning" role="note">
+    <strong>Important</strong>
+    <p>
+      Clearing cookies and website data, resetting browser
+      permissions or removing the installed app may disable
+      notifications and remove your saved booking and
+      organiser access. You may need to enable
+      notifications again.
+    </p>
+  </div>
+)}
                     {notificationFeedback && <p role="status" style={{fontSize:16,lineHeight:1.4}}>{notificationFeedback}</p>}
                     <div className="court-sheet-actions single">
                       <button type="button" className="primary-button" disabled={notificationBusy || notificationChecking || !!notificationCheckError || support.permission==='denied'}
