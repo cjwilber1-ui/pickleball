@@ -1562,3 +1562,12 @@ dialog.court-sheet::backdrop { background: #14251d66; }
 @media (prefers-reduced-motion: reduce) {
   dialog.court-sheet[open] { animation: none; }
 }
+
+html {
+  color-scheme: light;
+  background-color: #f7f8f6;
+}
+
+body {
+  background-color: #f7f8f6;
+}
