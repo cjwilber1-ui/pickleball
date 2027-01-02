@@ -4,9 +4,17 @@ import { Analytics } from '@vercel/analytics/react';
 import { createClient } from '@supabase/supabase-js';
 import {
   CalendarDays, Clock3, MapPin, Plus, Users, ArrowLeft,
-  Share2, X, Check, Copy, ShieldCheck, LogOut, CalendarX, CalendarPlus, Lock, Pencil
+  Share2, X, Check, Copy, ShieldCheck, LogOut, CalendarX, CalendarPlus, Lock, Pencil, Bell, BellOff, Download
 } from 'lucide-react';
 import './style.css';
+import {
+  installMetadata, registerWorker, pushSupport, pushEnabled, getPushPreferences,
+  enablePush, disablePush, savePushPreferences, syncPushBookings, testPush,
+  getPushWatches, setPushWatch
+} from './push.js';
+
+installMetadata();
+registerWorker().catch(() => { /* Booking remains usable without push. */ });
 
 const url = import.meta.env.VITE_SUPABASE_URL;
 const anon = import.meta.env.VITE_SUPABASE_ANON_KEY;
@@ -690,6 +698,55 @@ function App() {
   const [sheet, setSheet] = useState(null);
   const [sheetBusy, setSheetBusy] = useState(false);
   const [sheetError, setSheetError] = useState('');
+  const [notificationsEnabled, setNotificationsEnabled] = useState(false);
+  const [notificationPrefs, setNotificationPrefs] = useState(getPushPreferences);
+  const [notificationFeedback, setNotificationFeedback] = useState('');
+  const [notificationBusy, setNotificationBusy] = useState(false);
+  const notificationBusyRef = useRef(false);
+  const [watchedEvents, setWatchedEvents] = useState([]);
+  const [watchBusy, setWatchBusy] = useState(false);
+  const installPromptRef = useRef(null);
+  const [installAvailable, setInstallAvailable] = useState(false);
+  const watchRefreshRef = useRef(0);
+
+  useEffect(() => {
+    let disposed = false;
+    const refresh = async () => {
+      try {
+        const enabled = await pushEnabled();
+        if (disposed) return;
+        setNotificationsEnabled(enabled);
+        const watches = enabled ? await getPushWatches(supabase) : [];
+        if (!disposed) setWatchedEvents(watches);
+      } catch { /* Offline: leave the last known state alone. */ }
+    };
+    const captureInstall = e => {
+      e.preventDefault();
+      installPromptRef.current = e;
+      setInstallAvailable(true);
+    };
+    const installed = () => {
+      installPromptRef.current = null;
+      setInstallAvailable(false);
+      refresh();
+    };
+    refresh();
+    window.addEventListener('focus', refresh);
+    window.addEventListener('beforeinstallprompt', captureInstall);
+    window.addEventListener('appinstalled', installed);
+    document.addEventListener('visibilitychange', refresh);
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') refresh();
+    }, 60000);
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('beforeinstallprompt', captureInstall);
+      window.removeEventListener('appinstalled', installed);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, []);
   const [keyInput, setKeyInput] = useState('');
   const [bookingInProgress, setBookingInProgress] = useState(false);
   const bookingPendingRef = useRef(false);
@@ -937,6 +994,12 @@ function App() {
     }));
     await syncJamieBooking(loadedEvents);
     setEvents(loadedEvents);
+    syncPushBookings(supabase, loadedEvents).catch(() => {});
+    // Watches are one-shot; refresh occasionally, rather than per Realtime message.
+    if (Date.now() - watchRefreshRef.current > 60000) {
+      watchRefreshRef.current = Date.now();
+      getPushWatches(supabase).then(setWatchedEvents).catch(() => {});
+    }
     setLoading(false);
     return loadedEvents;
   }
@@ -1023,6 +1086,76 @@ function App() {
   function toast(s) {
     setNotice(s);
     setTimeout(() => setNotice(''), 3500);
+  }
+
+  function openNotifications(watchEvent = null) {
+    setNotificationFeedback('');
+    setNotificationPrefs(watchEvent && !notificationsEnabled
+      ? { ...getPushPreferences(),new_events:false,vacancy:false,courts:false }
+      : getPushPreferences());
+    openSheet({ type: 'notifications', watchEvent });
+  }
+
+  async function changeEventWatch(event) {
+    if (watchBusy || notificationBusyRef.current) return;
+    if (!notificationsEnabled) {
+      openNotifications(event);
+      return;
+    }
+    const watching = watchedEvents.includes(event.id);
+    setWatchBusy(true);
+    try {
+      setWatchedEvents(await setPushWatch(supabase,event.id,!watching));
+      toast(watching ? 'Space alert switched off.' : 'We’ll notify you when a space becomes available.');
+    } catch (error) {
+      toast(error.message || 'Could not change this space alert.');
+      if (supabase) loadEvents();
+    } finally { setWatchBusy(false); }
+  }
+
+  async function notificationAction(action) {
+    if (notificationBusyRef.current) return;
+    notificationBusyRef.current = true;
+    setNotificationBusy(true);
+    setNotificationFeedback('');
+    try {
+      if (action === 'enable') {
+        await enablePush(supabase, notificationPrefs, events);
+        setNotificationsEnabled(true);
+        setNotificationFeedback('Notifications enabled.');
+        if (sheet?.watchEvent) {
+          try {
+            setWatchedEvents(await setPushWatch(supabase,sheet.watchEvent.id,true));
+            closeSheet();
+            toast('We’ll notify you when a space becomes available.');
+          } catch (error) { setNotificationFeedback(error.message); }
+        }
+      } else if (action === 'save') {
+        await savePushPreferences(supabase,notificationPrefs);
+        setNotificationFeedback('Your preferences have been saved.');
+      } else if (action === 'disable') {
+        await disablePush(supabase);
+        setNotificationsEnabled(false);
+        setWatchedEvents([]);
+        setNotificationFeedback('Notifications switched off on this device.');
+      } else if (action === 'test') {
+        await testPush(supabase);
+        setNotificationFeedback('Test notification requested. It should arrive within a minute or two.');
+      }
+    } catch (error) {
+      setNotificationFeedback(error.message || 'Could not update notifications.');
+    } finally {
+      notificationBusyRef.current = false;
+      setNotificationBusy(false);
+    }
+  }
+
+  async function installPickleball() {
+    const prompt = installPromptRef.current;
+    if (!prompt) return;
+    try { await prompt.prompt(); } catch {}
+    installPromptRef.current = null;
+    setInstallAvailable(false);
   }
 
   async function copyOrganiserToken() {
@@ -1410,6 +1543,8 @@ function App() {
           return;
         }
         localStorage.setItem(tokenKey(data.booking_id), token);
+        syncPushBookings(supabase, [...events.filter(e => e.id !== active.id),
+          { ...active, bookings: [...active.bookings,{ id:data.booking_id }] }]).catch(() => {});
       } else {
         const booking = {
           id: crypto.randomUUID(),
@@ -1422,6 +1557,7 @@ function App() {
         localStorage.setItem(tokenKey(booking.id), token);
       }
 
+      setWatchedEvents(old => old.filter(id => id !== active.id));
       bookingDraftEventRef.current = null;
       setJoin({ name: '', slot: 'full' });
       if (eventMatchesReference(active, eventReferenceFromUrl())) {
@@ -1972,18 +2108,26 @@ function App() {
 
             <section className="panel join-panel">
               {eventIsFull ? (
-                <div className="event-full-message">
-                  <div className="event-full-icon">
-                    <Users size={23}/>
+                <>
+                  <div className="event-full-message">
+                    <div className="event-full-icon">
+                      <Users size={23}/>
+                    </div>
+                    <div>
+                      <h2>Sorry, this event is full.</h2>
+                      <p>All available spaces have been booked.</p>
+                    </div>
                   </div>
-                  <div>
-                    <h2>Sorry, this event is full.</h2>
-                    <p>
-                      All available spaces have been booked. Keep an eye out
-                      for other upcoming sessions.
-                    </p>
-                  </div>
-                </div>
+                  {supabase && !active.bookings.some(b => localStorage.getItem(tokenKey(b.id))) && (
+                    <button type="button" className="secondary-button" disabled={watchBusy}
+                      style={{width:'100%',justifyContent:'center',fontSize:16,minHeight:48,marginTop:16}}
+                      onClick={() => changeEventWatch(active)}>
+                      {watchedEvents.includes(active.id) ? <BellOff size={18}/> : <Bell size={18}/>}
+                      {watchBusy ? 'Updating…' : watchedEvents.includes(active.id) ? 'Stop watching this event' : 'Notify me if a space becomes available'}
+                    </button>
+                  )}
+                  {watchedEvents.includes(active.id) && <p style={{fontSize:16,marginBottom:0}}>You’re watching this event. We’ll send a one-off alert when a space opens.</p>}
+                </>
               ) : (
                 <>
                   <h2>Book your spot</h2>
@@ -2220,10 +2364,14 @@ function App() {
           </section>
         ) : (
           <section className="events-section">
-            <div className="section-head">
+            <div className="section-head" style={{flexWrap:'wrap',gap:12}}>
               <div>
                 <h2>Available sessions</h2>
               </div>
+              <button className="secondary-button" style={{fontSize:16,minHeight:44,flexShrink:0}}
+                onClick={() => openNotifications()} aria-label="Notification settings">
+                <Bell size={18}/> Notifications
+              </button>
             </div>
 
             {selected && !loading && !active && (
@@ -2672,6 +2820,7 @@ function App() {
             sheet.type === 'discard-create' ? 'Discard this event?'
               : sheet.type === 'remove'
               ? (sheet.own ? 'Cancel your booking?' : 'Remove player?')
+              : sheet.type === 'notifications' ? (sheet.watchEvent ? 'Get a space alert' : 'Notifications')
               : sheet.type === 'booking-race' ? 'Someone beat you to it!'
               : sheet.type === 'booking-cancellation-result' ? 'A space has become available!'
               : sheet.type === 'cancel' ? `Cancel your ${pluralWord(sheet.courts, 'court')}?`
@@ -2688,9 +2837,81 @@ function App() {
               : sheet.type === 'share' ? 'Share event'
               : sheet.justBooked ? 'You’re on the list!' : 'Add to calendar'
           }
-          busy={sheetBusy}
+          busy={sheetBusy || notificationBusy}
           onClose={closeSheet}
         >
+          {sheet.type === 'notifications' && (() => {
+            const support = pushSupport();
+            const options = [
+              ['new_events','New events'],
+              ['vacancy','Spaces becoming available at any event'],
+              ['courts','Additional courts added'],
+              ['reminders','Reminders for my bookings'],
+              ['changes','Changes or cancellations to my bookings']
+            ];
+            return (
+              <>
+                {sheet.watchEvent && <p className="court-sheet-copy" style={{fontSize:16}}>We’ll send you a one-off notification when a space becomes available for this session, even if general space alerts are switched off.</p>}
+                {!support.standalone && (
+                  <div style={{borderRadius:10,background:'#edf3ee',padding:14,marginBottom:14,fontSize:16,color:'#24633d'}}>
+                    <strong>Install Pickleball</strong>
+                    <p style={{margin:'7px 0 0',fontSize:16}}>
+                      {support.ios ? 'On iPhone, tap Share in Safari, then Add to Home Screen. Open Pickleball from its icon to enable notifications (iOS 16.4 or later).'
+                        : 'For an app-like experience, use your browser’s Add to Home screen or Install app option.'}
+                    </p>
+                    {installAvailable && <button type="button" className="secondary-button" style={{fontSize:16,marginTop:12}} onClick={installPickleball}><Download size={18}/> Install app</button>}
+                  </div>
+                )}
+                {!support.configured || !supabase ? (
+                  <p className="court-sheet-copy" style={{fontSize:16}}>Push notifications are not configured yet.</p>
+                ) : (!support.supported || (support.ios && !support.standalone)) ? (
+                  <p className="court-sheet-copy" style={{fontSize:16}}>Notifications are not available in this browser. {support.ios ? 'Open the installed Home Screen app first.' : 'Try a supported browser such as Chrome.'}</p>
+                ) : (
+                  <>
+                    <p className="court-sheet-copy" style={{fontSize:16}}>Choose the notifications you want on this device.</p>
+                    <div style={{display:'grid',gap:12,margin:'16px 0'}}>
+                      {options.map(([key,caption]) => (
+                        <label key={key} style={{display:'flex',flexDirection:'row',alignItems:'center',gap:12,fontSize:16,lineHeight:1.4,color:'#17251f',fontWeight:600}}>
+                          <input type="checkbox" checked={notificationPrefs[key] === true}
+                            disabled={notificationBusy}
+                            style={{width:23,height:23,flex:'0 0 23px',accentColor:'#1c5a40'}}
+                            onChange={e=>setNotificationPrefs(old=>({...old,[key]:e.target.checked}))}/>
+                          {caption}
+                        </label>
+                      ))}
+                    </div>
+                    {notificationsEnabled && watchedEvents.length > 0 && (
+                      <div style={{margin:'12px 0',paddingTop:12,borderTop:'1px solid #dfe6df'}}>
+                        <strong style={{fontSize:16}}>Watched sessions</strong>
+                        {events.filter(e=>watchedEvents.includes(e.id)).map(e=>(
+                          <div key={e.id} style={{display:'flex',flexWrap:'wrap',alignItems:'center',justifyContent:'space-between',gap:8,padding:'10px 0',fontSize:16}}>
+                            <span>{fmtDate(e.event_date)} · {e.location} · {e.start_time.slice(0,5)}</span>
+                            <button type="button" className="secondary-button" disabled={watchBusy || notificationBusy}
+                              style={{fontSize:16}} onClick={()=>changeEventWatch(e)}>Stop watching</button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {notificationFeedback && <p role="status" style={{fontSize:16,lineHeight:1.4}}>{notificationFeedback}</p>}
+                    <div className="court-sheet-actions single">
+                      <button type="button" className="primary-button" disabled={notificationBusy}
+                        style={{fontSize:16,minHeight:48}}
+                        onClick={()=>notificationAction(notificationsEnabled?'save':'enable')}>
+                        <Bell size={18}/>{notificationBusy?'Please wait…':notificationsEnabled?'Save preferences':'Enable notifications'}
+                      </button>
+                      {notificationsEnabled && <>
+                        <button type="button" className="secondary-button" disabled={notificationBusy}
+                          style={{fontSize:16,minHeight:44}} onClick={()=>notificationAction('test')}>Send a test notification</button>
+                        <button type="button" className="secondary-button" disabled={notificationBusy}
+                          style={{fontSize:16,minHeight:44}} onClick={()=>notificationAction('disable')}>Turn off notifications</button>
+                      </>}
+                    </div>
+                  </>
+                )}
+              </>
+            );
+          })()}
+
           {sheet.type === 'discard-create' && (
             <>
               <p className="court-sheet-copy create-discard-copy">Your entered details will be lost. The event has not been created.</p>
