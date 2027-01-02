@@ -2178,8 +2178,8 @@ function App() {
                     </div>
                   </div>
                   {supabase && !active.bookings.some(b => localStorage.getItem(tokenKey(b.id))) && (
-                    <button type="button" className="secondary-button" disabled={watchBusy}
-                      style={{width:'100%',justifyContent:'center',fontSize:16,minHeight:48,marginTop:16}}
+                    <button type="button" className="primary-button" disabled={watchBusy}
+                      style={{width:'100%',justifyContent:'center',fontSize:16,minHeight:54,marginTop:16}}
                       onClick={() => changeEventWatch(active)}>
                       {watchedEvents.includes(active.id) ? <BellOff size={18}/> : <Bell size={18}/>}
                       {watchBusy ? 'Updating…' : watchedEvents.includes(active.id) ? 'Stop watching this event' : 'Notify me if a space becomes available'}
