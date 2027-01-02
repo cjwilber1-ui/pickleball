@@ -1571,3 +1571,25 @@ html {
 body {
   background-color: #f7f8f6;
 }
+
+.notification-warning {
+  background: #fff5e4;
+  border: 1px solid #e5d2ab;
+  color: #805d24;
+  border-radius: 10px;
+  padding: 14px;
+  margin: 16px 0;
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.notification-warning strong {
+  display: block;
+  margin-bottom: 5px;
+  font-size: 16px;
+}
+
+.notification-warning p {
+  margin: 0;
+  font-size: 16px;
+}
