@@ -54,7 +54,23 @@ export default async function handler(req,res) {
     for(let i=0;i<jobs.length;i+=5) await Promise.all(jobs.slice(i,i+5).map(run));
     return res.status(200).json({sent,failed});
   } catch (err) {
-    console.error('Notification dispatch failed',err?.code || 'internal');
+    let message = String(err?.message || 'Unknown error');
+
+for (const value of [
+  env.VAPID_PRIVATE_KEY,
+  env.VITE_VAPID_PUBLIC_KEY,
+  env.PUSH_DISPATCH_SECRET,
+  env.SUPABASE_SERVICE_ROLE_KEY,
+  env.VAPID_SUBJECT
+]) {
+  if (value) {
+    message = message.split(value).join('[REDACTED]');
+  }
+}
+
+message = message.replace(/[A-Za-z0-9_-]{32,}/g, '[REDACTED]');
+
+console.error('Notification dispatch failed:', message);
     return res.status(500).json({error:'Notification dispatch failed'});
   }
 }
