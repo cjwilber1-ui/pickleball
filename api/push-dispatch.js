@@ -1,7 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
-import { timingSafeEqual } from 'node:crypto';
-import { createClient } from '@supabase/supabase-js';
 import * as webPushModule from 'web-push';
 
 const webpush = webPushModule.default ?? webPushModule;
