@@ -8,7 +8,6 @@ self.addEventListener('push', event => {
   const path = typeof data.path === 'string' && /^\/(?:e\/[2-9A-HJ-NP-Z]{6}|\?event=[a-f0-9-]{36})?$/i.test(data.path) ? data.path : '/';
   event.waitUntil(self.registration.showNotification(data.title || 'Pickleball', {
     body: data.body || 'Open Pickleball for the latest sessions.',
-    icon: '/icons/icon-192.png',
     tag: data.tag || 'pickleball-update',
     data: { path }
   }));
