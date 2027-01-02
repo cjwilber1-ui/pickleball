@@ -1123,7 +1123,7 @@ code {
 .slot:disabled,
 .slot.slot-full {
   background: var(--capacity-red-background);
-  border-color: var(--capacity-red-border);
+  border: 0;
   color: var(--capacity-red-dark);
   cursor: not-allowed;
   opacity: 1;
