@@ -63,6 +63,36 @@ function applicationKey() {
   return Uint8Array.from(atob(input.padEnd(Math.ceil(input.length/4)*4,'=')),c=>c.charCodeAt(0));
 }
 
+// The local flag is a cache for older booking-sync callers, not proof of delivery.
+let statusRevision = 0;
+
+export async function getPushState(db) {
+  const revision = statusRevision;
+  const info = pushSupport();
+  const d = device();
+  const disabled = {enabled:false, prefs:getPushPreferences(), watches:[]};
+  if (!db || !info.configured || !info.supported || (info.ios && !info.standalone) ||
+      info.permission !== 'granted' || !d) return disabled;
+  const reg = await navigator.serviceWorker.getRegistration('/');
+  const sub = await reg?.pushManager.getSubscription();
+  if (!sub) return disabled;
+  const state = await rpc(db,'pickleball_push_status',{
+    ...args(d),p_subscription:sub.toJSON()
+  });
+  if (revision !== statusRevision) return null;
+  if (!state?.enabled) {
+    localStorage.removeItem(ENABLED_KEY);
+    lastSync = '';
+    return disabled;
+  }
+  const prefs = {...DEFAULT_PREFS,...state.prefs};
+  // Avoid triggering storage events when nothing actually changed.
+  const encoded = JSON.stringify(prefs);
+  if (localStorage.getItem(PREF_KEY) !== encoded) localStorage.setItem(PREF_KEY,encoded);
+  if (localStorage.getItem(ENABLED_KEY) !== 'yes') localStorage.setItem(ENABLED_KEY,'yes');
+  return {enabled:true,prefs,watches:state.watches || []};
+}
+
 export async function pushEnabled() {
   if (!device() || !pushSupport().supported || Notification.permission !== 'granted' ||
       localStorage.getItem(ENABLED_KEY) !== 'yes') return false;
@@ -76,6 +106,7 @@ export async function enablePush(db, prefs, events) {
   const info = pushSupport();
   if (info.ios && !info.standalone) throw new Error('Add Pickleball to your Home Screen first, then open it using its icon.');
   if (!info.supported || !info.configured || !db) throw new Error('Notifications are not available on this device yet.');
+  statusRevision++;
   // Must be invoked directly by the user's button press.
   const permission = await Notification.requestPermission();
   if (permission !== 'granted') throw new Error('Notifications were not allowed. You can change this in your device settings.');
@@ -84,7 +115,16 @@ export async function enablePush(db, prefs, events) {
   let sub = await reg.pushManager.getSubscription();
   if (!sub) sub = await reg.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:applicationKey()});
   const d = device(true);
-  await rpc(db,'pickleball_push_register',{...args(d),p_subscription:sub.toJSON(),p_prefs:prefs});
+  // Reuse the same device and endpoint. The existing unique endpoint constraint
+  // prevents a second record from being created for the same subscription.
+  try {
+    await rpc(db,'pickleball_push_register',{...args(d),p_subscription:sub.toJSON(),p_prefs:prefs});
+  } catch (error) {
+    if (error.message.includes('duplicate key')) {
+      throw new Error('This browser subscription is already registered under a different local identity. Open the original browser or app to manage it.');
+    }
+    throw error;
+  }
   localStorage.setItem(PREF_KEY,JSON.stringify(prefs));
   localStorage.setItem(ENABLED_KEY,'yes');
   // Registration succeeded; booking association failure must not misreport that.
@@ -92,6 +132,7 @@ export async function enablePush(db, prefs, events) {
 }
 
 export async function disablePush(db) {
+  statusRevision++;
   const d = device();
   // Server first; a transient failure should not claim success.
   if (d) await rpc(db,'pickleball_push_disable',args(d));
@@ -125,6 +166,7 @@ export function syncPushBookings(db, events) {
 }
 
 export async function savePushPreferences(db,prefs) {
+  statusRevision++;
   const d = device();
   if (!d || !await pushEnabled()) throw new Error('Enable notifications first.');
   await rpc(db,'pickleball_push_preferences',{...args(d),p_prefs:prefs});
