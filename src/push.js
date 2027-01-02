@@ -36,7 +36,7 @@ export function installMetadata() {
   append('link',{rel:'manifest',href:'/manifest.webmanifest'},'link[rel="manifest"]');
   append('link',{rel:'apple-touch-icon',href:'/icons/apple-touch-icon.png'},'link[rel="apple-touch-icon"]');
   append('link',{rel:'icon',href:'/icons/icon-192.png',type:'image/png'},'link[rel="icon"]');
-  append('meta',{name:'theme-color',content:'#1c5a40'},'meta[name="theme-color"]');
+  append('meta',{name:'theme-color',content:'#f7f8f6'},'meta[name="theme-color"]');
   append('meta',{name:'apple-mobile-web-app-capable',content:'yes'},'meta[name="apple-mobile-web-app-capable"]');
 }
 
